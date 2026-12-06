@@ -16,12 +16,14 @@ export function parseBridgePort(raw) {
 
 export async function resolveTokenFile(env = process.env) {
   if (env.LATEX_SYNC_TOKEN_FILE) return env.LATEX_SYNC_TOKEN_FILE
-  const userStateFile = path.join(env.XDG_STATE_HOME || path.join(homedir(), '.local/state'), 'cstcloud-latex-sync', 'web-token')
+  if (env.XDG_STATE_HOME) {
+    return path.join(env.XDG_STATE_HOME, 'cstcloud-latex-sync', 'web-token')
+  }
   try {
-    await access(userStateFile)
-    return userStateFile
-  } catch {
+    await access(SYSTEM_TOKEN_FILE)
     return SYSTEM_TOKEN_FILE
+  } catch {
+    return path.join(homedir(), '.local/state', 'cstcloud-latex-sync', 'web-token')
   }
 }
 
