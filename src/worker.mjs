@@ -887,7 +887,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
         }
         return { ok: true, value }
       } catch (error) {
-        const safeMessages = ['请填写目录的绝对路径。', '请填写本地目录的绝对路径。', '请先登录并选择项目。', '请先登录再浏览目录。', '无法读取此目录，请检查访问权限或选择其他目录。', '无法读取此远程目录，请检查访问权限或选择其他目录。', '请输入有效的文件夹名称。', '同名文件或文件夹已存在。', '无法新建文件夹，请检查目录权限。', '登录窗口已关闭。', '登录窗口已关闭，请重新登录。']
+        const safeMessages = ['请填写目录的绝对路径。', '请填写本地目录的绝对路径。', '请先登录并选择项目。', '请先登录再浏览目录。', '无法读取此目录，请检查访问权限或选择其他目录。', '无法读取此远程目录，请检查访问权限或选择其他目录。', '请输入有效的文件夹名称。', '同名文件或文件夹已存在。', '无法新建文件夹，请检查目录权限。', '登录窗口已关闭。', '登录窗口已关闭，请重新登录。', '认证状态已过期，请关闭登录窗口后重试。']
         const explicitError = error instanceof SyncError && /^(upload_|rename_|delete_|history_|file_|pull_|site_)/.test(error.code)
         return { ok: false, error: safeMessages.includes(error.message) || explicitError ? error.message : '操作未完成，请检查网络、登录状态或目录权限后重试。' }
       }

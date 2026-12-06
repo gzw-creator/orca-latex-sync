@@ -46,6 +46,7 @@ export class LoginFlow {
     this.lastCheck = 0
     this.phase = 'idle'
     this.probe = null
+    this.callbackRetries = 0
   }
   async begin() {
     if (this.context) return this.poll(this.id)
@@ -73,20 +74,21 @@ export class LoginFlow {
     if (!this.page || this.page.isClosed()) this.page = this.context.pages().filter(page => !page.isClosed()).at(-1)
     if (!this.page || !safeLoginURL(this.page.url(), this.site)) throw Error('当前页面不在已确认的官方认证域名内，已停止输入。')
     const url = new URL(this.page.url())
-    // Do not probe the target site while the user is on a third-party SSO domain
-    // or starting OIDC login, otherwise background /project requests can overwrite
-    // the server-side OIDC authorization state cookie.
+    // Do not probe the target site while the user is on a third-party SSO domain,
+    // starting OIDC login, or while /oauth/callback is still in flight — otherwise
+    // background /project requests can race with and overwrite the OIDC state cookie.
     const isCallback = url.origin === this.site && /^\/(?:oidc|oauth)\/callback(?:\/|$)/i.test(url.pathname)
-    const isCallbackOrApp = isCallback || (url.origin === this.site && /^\/project(?:\/|$)/i.test(url.pathname))
-    const canProbe = url.origin === this.site && !/^\/(?:oidc|oauth)\/login(?:\/|$)/i.test(url.pathname)
-    if (canProbe && !this.probe && (isCallbackOrApp || Date.now() - this.lastCheck > 1500)) {
+    const isApp = url.origin === this.site && /^\/project(?:\/|$)/i.test(url.pathname)
+    const isLoginStart = url.origin === this.site && /^\/(?:oidc|oauth)\/login(?:\/|$)/i.test(url.pathname)
+    const canProbe = url.origin === this.site && !isCallback && !isLoginStart
+    if (canProbe && !this.probe && (isApp || Date.now() - this.lastCheck > 1500)) {
       this.lastCheck = Date.now()
       this.probe = this.verify(this.context, this.site).catch(() => false)
     }
     if (this.probe) {
       const pending = Symbol('pending')
       let timer
-      const waitMs = isCallbackOrApp ? 1500 : 40
+      const waitMs = isApp ? 1500 : 40
       const verified = await Promise.race([this.probe, new Promise(resolve => { timer = setTimeout(() => resolve(pending), waitMs) })])
       clearTimeout(timer)
       if (verified !== pending) this.probe = null
@@ -98,9 +100,27 @@ export class LoginFlow {
         this.phase = 'authenticated'
         return { phase: 'authenticated', flowId }
       }
-      if (isCallbackOrApp) {
+      if (isApp) {
         return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
       }
+    }
+    const checkJsonError = async () => {
+      if (typeof this.page.evaluate !== 'function') return false
+      return await this.page.evaluate(() =>
+        document.contentType === 'application/json' ||
+        (document.body?.innerText || '').includes('Invalid authorization request state')
+      ).catch(() => false)
+    }
+    if (isCallback) {
+      if (await checkJsonError()) {
+        if (this.callbackRetries < 2) {
+          this.callbackRetries++
+          await this.page.goto(this.site + (this.site === SITE ? '/oidc/login' : '/login'), { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {})
+          return { phase: 'waiting', flowId: this.id, origin: this.site, viewport: VIEWPORT }
+        }
+        throw Error('认证状态已过期，请关闭登录窗口后重试。')
+      }
+      return { phase: 'waiting', flowId: this.id, origin: this.site, viewport: VIEWPORT }
     }
     const isTransient = async () => {
       try {
@@ -108,17 +128,12 @@ export class LoginFlow {
         if (current.origin === this.site && (/^\/(?:oidc|oauth)\/callback(?:\/|$)/i.test(current.pathname) || /^\/project(?:\/|$)/i.test(current.pathname))) {
           return true
         }
-        if (typeof this.page.evaluate === 'function') {
-          return await this.page.evaluate(() =>
-            document.contentType === 'application/json' ||
-            (document.body?.innerText || '').includes('Invalid authorization request state')
-          ).catch(() => false)
-        }
+        return await checkJsonError()
       } catch {}
       return false
     }
-    if (isCallbackOrApp || await isTransient()) {
-      return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
+    if (isApp || await isTransient()) {
+      return { phase: 'waiting', flowId: this.id, origin: this.site, viewport: VIEWPORT }
     }
     let image
     try { image = await this.page.screenshot({ type: 'jpeg', quality: 92, timeout: 2000 }) }
