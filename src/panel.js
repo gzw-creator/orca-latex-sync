@@ -31,6 +31,11 @@ const messages = {
   '当前环境不支持在 Orca 标签页中打开文件。': 'Opening files in an Orca editor tab is not available in this environment.',
   'Orca 未授予打开编辑器标签页的权限，请重新审批加载插件。': 'Orca has not granted permission to open editor tabs. Reload and approve the plugin.',
   '无法在 Orca 新标签页打开该文件（请确认文件所在目录已作为工作区在 Orca 中打开）。': 'Could not open this file in an Orca tab. Make sure its folder is open as an Orca workspace.',
+  '请输入有效的站点 URL（例如 https://overleaf.example.edu.cn）。': 'Enter a valid site URL (e.g. https://overleaf.example.edu.cn).',
+  '站点 URL 格式无效，请包含 https:// 前缀。': 'Invalid site URL. Include the https:// prefix.',
+  '站点 URL 不能包含用户名或密码。': 'The site URL must not contain a username or password.',
+  '自定义站点必须使用 https://（仅本机自托管允许 http://localhost 或 http://127.0.0.1）。': 'Custom sites must use https:// (http:// is only allowed for localhost or 127.0.0.1).',
+  '内置站点不可删除。': 'Built-in sites cannot be removed.',
   '无效的连接模式。': 'Invalid connection mode.',
   '请选择已保存的远程服务器。': 'Select a saved remote server.',
   '工作区已切换，请等待面板加载后重试。': 'The workspace changed. Wait for the panel to reload.',
@@ -271,14 +276,14 @@ function render(value) {
   const unconfigured = value.account.phase === 'unconfigured' || Boolean(value.workspace?.unconfigured)
   const authenticated = !unconfigured && value.account.phase === 'authenticated'
   const selected = value.site || 'https://latex.cstcloud.cn'
-  if ($('site').value !== selected) $('projects').value = ''
-  $('site').value = selected
+  if ($('site').dataset.current && $('site').dataset.current !== selected) $('projects').value = ''
+  fillSiteOptions(value.customSites, selected)
   $('site').dataset.current = selected
   $('site').disabled = unconfigured
-  const overleaf = selected === 'https://www.overleaf.com'
+  const cstcloud = selected === 'https://latex.cstcloud.cn'
   const boundUrl = value.binding.projectUrl || ''
   const currentBinding = boundUrl.startsWith(selected + '/')
-  const siteName = overleaf ? 'Overleaf' : tr('CSTCloud', '中国科技云')
+  const siteName = labelForSite(selected)
   const remoteId = value.workspace?.hostId || ''
   $('account').textContent = unconfigured
     ? tr(`Remote host (${remoteId}) is not configured yet.`, `当前远程主机（${remoteId}）尚未配置 latex-sync 服务。`)
@@ -292,7 +297,7 @@ function render(value) {
       }[value.account.phase] || tr('Checking sign-in…', '正在检查登录…'))
   $('configureHostAction').hidden = !unconfigured
   $('login').hidden = unconfigured || authenticated
-  $('login').textContent = tr(`Sign in to ${siteName}`, overleaf ? '登录 Overleaf' : '中国科技云通行证登录')
+  $('login').textContent = tr(`Sign in to ${siteName}`, cstcloud ? '中国科技云通行证登录' : `登录 ${siteName}`)
   $('logout').hidden = !authenticated
   $('refresh').disabled = !authenticated
   $('refresh').hidden = !authenticated
@@ -311,7 +316,9 @@ function render(value) {
   $('bindingPath').textContent = currentBinding ? value.binding.localDir : ''
   $('bindingPath').hidden = !$('bindingPath').textContent
   syncProjectTree(hasBinding ? value.binding.localDir : '', value.workspace?.id || '')
-  const bindingSite = boundUrl.startsWith('https://www.overleaf.com/') ? 'Overleaf' : tr('CSTCloud', '中国科技云')
+  let bindingOrigin = ''
+  try { bindingOrigin = boundUrl ? new URL(boundUrl).origin : '' } catch {}
+  const bindingSite = bindingOrigin ? labelForSite(bindingOrigin) : tr('CSTCloud', '中国科技云')
   $('message').textContent = value.sync.deletion ? tr('Waiting for a deletion decision', '等待确认删除')
     : value.sync.deletionCheckPaused ? tr('Sync paused · project or folder unavailable', '同步已暂停 · 项目或目录不可访问')
       : value.sync.running ? tr(`Syncing both ways · ${bindingSite}`, `双向同步中 · ${bindingSite}`) : tr('Sync stopped', '未启动同步')
@@ -334,6 +341,26 @@ function render(value) {
     renderDeletion(value.sync.deletion, boundProject?.name || boundUrl, value.binding.localDir)
   }
   updateSyncProgress(value, previous)
+}
+function labelForSite(origin) {
+  if (origin === 'https://latex.cstcloud.cn') return tr('CSTCloud', '中国科技云')
+  if (origin === 'https://www.overleaf.com') return 'Overleaf'
+  try { return new URL(origin).host } catch { return origin }
+}
+function fillSiteOptions(customSites, selected) {
+  const select = $('site')
+  const extras = Array.isArray(customSites) ? customSites : []
+  const options = [
+    ['https://latex.cstcloud.cn', tr('CSTCloud', '中国科技云')],
+    ['https://www.overleaf.com', 'Overleaf'],
+    ...extras.map(url => [url, labelForSite(url)]),
+    ['__add_site__', tr('+ Add custom site…', '+ 添加自定义站点…')]
+  ]
+  if (select.options.length !== options.length ||
+      options.some(([val, text], idx) => select.options[idx].value !== val || select.options[idx].text !== text)) {
+    select.replaceChildren(...options.map(([val, text]) => new Option(text, val)))
+  }
+  select.value = options.some(([val]) => val === selected) ? selected : 'https://latex.cstcloud.cn'
 }
 function fillProjects(select, projects) {
   const label = tr('Choose a project', '选择远端项目')
@@ -418,9 +445,66 @@ $('login').onclick = () => action(async () => {
     if ($('loginDialog').open) $('loginHint').textContent = e.message
   }
 })
+function renderCustomSitesList(sites) {
+  const list = $('savedCustomSites')
+  list.replaceChildren(...(sites || []).map(url => {
+    const item = document.createElement('li')
+    const info = document.createElement('div')
+    info.className = 'server-info'
+    const title = document.createElement('strong')
+    title.textContent = labelForSite(url)
+    const detail = document.createElement('span')
+    detail.className = 'hint directory-path'
+    detail.textContent = url
+    info.append(title, detail)
+    const delBtn = document.createElement('button')
+    delBtn.type = 'button'
+    delBtn.className = 'compact'
+    delBtn.textContent = tr('Remove', '删除')
+    delBtn.onclick = () => action(async () => {
+      $('customSiteStatus').textContent = tr('Removing site…', '正在删除自定义站点…')
+      const app = await request('site.removeCustom', { url })
+      render(app)
+      renderCustomSitesList(app.customSites || [])
+      $('customSiteStatus').textContent = tr('Custom site removed.', '已删除自定义站点。')
+    })
+    item.append(info, delBtn)
+    return item
+  }))
+}
+function openCustomSiteDialog() {
+  if (busy) return
+  $('customSiteUrl').value = ''
+  $('customSiteStatus').textContent = ''
+  renderCustomSitesList(latestView?.customSites || [])
+  $('customSiteDialog').showModal()
+  $('customSiteUrl').focus()
+}
+$('manageSites').onclick = openCustomSiteDialog
+$('cancelCustomSite').onclick = () => $('customSiteDialog').close()
+$('customSiteForm').onsubmit = event => {
+  event.preventDefault()
+  void action(async () => {
+    $('saveCustomSite').disabled = true
+    $('customSiteStatus').textContent = tr('Adding custom site…', '正在添加并切换站点…')
+    try {
+      const value = await request('site.addCustom', { url: $('customSiteUrl').value })
+      $('projects').value = ''
+      $('uploadResult').hidden = true
+      render(value)
+      $('customSiteDialog').close()
+    } catch (e) { $('customSiteStatus').textContent = e.message }
+    finally { $('saveCustomSite').disabled = false }
+  })
+}
 $('site').onchange = () => {
   const next = $('site').value
   const previous = $('site').dataset.current || 'https://latex.cstcloud.cn'
+  if (next === '__add_site__') {
+    $('site').value = previous
+    openCustomSiteDialog()
+    return
+  }
   if (busy || closed) { $('site').value = previous; return }
   $('site').disabled = true
   void action(async () => {
@@ -962,6 +1046,7 @@ async function browseDirectory(directory, fallback = false) {
     if (revision !== directoryRequest || !$('directoryDialog').open) return
     directorySelection = value.directory
     $('directoryPath').textContent = value.directory
+    $('directoryPathInput').value = value.directory
     $('directoryPlaces').replaceChildren(...[
       ...(value.parent ? [directoryButton(tr('Up one level', '上一级'), value.parent)] : []),
       ...value.places.map(place => directoryButton(place.name === '主目录' ? tr('Home folder', '主目录') : place.name, place.path))
@@ -987,6 +1072,7 @@ function openDirectoryPicker(field) {
   directoryField = field
   directorySelection = undefined
   $('directoryPath').textContent = ''
+  $('directoryPathInput').value = field.value || activeWorkspace?.path || ''
   $('directoryPlaces').replaceChildren()
   $('directoryEntries').replaceChildren()
   $('newFolderForm').hidden = true
@@ -994,6 +1080,12 @@ function openDirectoryPicker(field) {
   $('directoryDialog').showModal()
   const current = field.value || activeWorkspace?.path
   void browseDirectory(current || undefined, Boolean(current))
+}
+$('directoryJumpForm').onsubmit = event => {
+  event.preventDefault()
+  const raw = $('directoryPathInput').value.trim()
+  if (!raw) return
+  void browseDirectory(raw, false)
 }
 $('browseDirectory').onclick = () => openDirectoryPicker($('directory'))
 $('browseUpload').onclick = () => openDirectoryPicker($('uploadDirectory'))
@@ -1164,6 +1256,7 @@ function resetWorkspace() {
   $('historyDialog').close()
   $('deletionDialog').close()
   $('hostDialog').close()
+  $('customSiteDialog').close()
   loadedTreeKey = ''
   $('projectTreeBox').hidden = true
   $('projectTree').replaceChildren()

@@ -1,8 +1,10 @@
 import path from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { SITE, OVERLEAF, SITE_NAMES, defaultSession, openSession, readSession, savePrivate, projectId } from './session.mjs'
+import { SITE, OVERLEAF, SITE_NAMES, defaultSession, openSession, readSession, savePrivate, projectId, normalizeSiteOrigin, registerCustomSite, unregisterCustomSite, isKnownSite, siteDisplayName, loadCustomSites, saveCustomSites } from './session.mjs'
 import { OverleafRemote, SyncError, SYNC_DOC_RE } from './remote.mjs'
 import { planUpload, buildProjectZip, importProject } from './project-upload.mjs'
 import { SyncEngine, initializeLocal, localPath, readLocal, readLocalBinary, hash } from './sync.mjs'
@@ -55,48 +57,85 @@ async function checkFolderMove(from, to) {
   if (target && !sameWindowsFolder) throw new SyncError('rename_input', 'A file or folder already exists at the new path.')
 }
 
+const execFileAsync = promisify(execFile)
+
 function normalizeFsPath(p) {
   const unified = String(p || '').replaceAll('\\', '/').replace(/\/+$/, '')
   return process.platform === 'win32' ? unified.toLowerCase() : unified
 }
 
-async function openInOrcaEditor(orca, fullPath, fallbackWorkspaceId) {
+async function findMatchingWorkspaces(orca, fullPath) {
+  if (orca.host?.has && !orca.host.has('workspace.list')) return []
+  const workspaces = (await orca.host.call('workspace.list', {}).catch(() => null))?.workspaces || []
+  const normalizedTarget = normalizeFsPath(fullPath)
+  return workspaces
+    .filter(ws => ws?.id && ws?.path)
+    .map(ws => ({ ws, norm: normalizeFsPath(ws.path) }))
+    .filter(({ norm }) => normalizedTarget === norm || normalizedTarget.startsWith(norm + '/'))
+    .sort((a, b) => b.norm.length - a.norm.length)
+}
+
+async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspaceId) {
   if (!orca.host?.has || !orca.host.has('editor.open')) {
     throw new SyncError('file_open', '当前环境不支持在 Orca 标签页中打开文件。')
   }
-  const normalizedTarget = normalizeFsPath(fullPath)
-  const candidates = []
-  if (!orca.host?.has || orca.host.has('workspace.list')) {
-    const workspaces = (await orca.host.call('workspace.list', {}).catch(() => null))?.workspaces || []
-    const matching = workspaces
-      .filter(ws => ws?.id && ws?.path)
-      .map(ws => ({ ws, norm: normalizeFsPath(ws.path) }))
-      .filter(({ norm }) => normalizedTarget === norm || normalizedTarget.startsWith(norm + '/'))
-      .sort((a, b) => b.norm.length - a.norm.length)
-    for (const { ws, norm } of matching) {
+  const tryOpenMatches = async matches => {
+    let err
+    for (const { ws, norm } of matches) {
       const rel = String(fullPath).replaceAll('\\', '/').slice(norm.length + 1)
-      if (rel) candidates.push({ workspaceId: ws.id, path: rel })
-      candidates.push({ workspaceId: ws.id, path: fullPath })
+      const attempts = rel ? [{ workspaceId: ws.id, path: rel }, { workspaceId: ws.id, path: fullPath }] : [{ workspaceId: ws.id, path: fullPath }]
+      for (const params of attempts) {
+        try {
+          await orca.host.call('editor.open', params)
+          if (orca.host.has('workspace.open')) {
+            await orca.host.call('workspace.open', { workspaceId: ws.id }).catch(() => {})
+          }
+          return params
+        } catch (error) {
+          err = error
+        }
+      }
+    }
+    return { err }
+  }
+
+  let matches = await findMatchingWorkspaces(orca, fullPath)
+  let outcome = matches.length ? await tryOpenMatches(matches) : {}
+  if (outcome.workspaceId) return outcome
+
+  // If the bound folder is not yet registered as an Orca workspace, register it automatically as a folder workspace and open immediately.
+  if (boundRoot && path.isAbsolute(boundRoot)) {
+    try {
+      await execFileAsync('orca', ['repo', 'add', '--path', path.resolve(boundRoot), '--kind', 'folder', '--json'], {
+        timeout: 15000,
+        windowsHide: true
+      })
+      matches = await findMatchingWorkspaces(orca, fullPath)
+      if (matches.length) {
+        outcome = await tryOpenMatches(matches)
+        if (outcome.workspaceId) return outcome
+      }
+    } catch (error) {
+      orca.log?.(`orca repo add failed for ${boundRoot}: ${error?.message || 'unknown'}`)
     }
   }
+
   const contextId = fallbackWorkspaceId || (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId
-  if (contextId && !candidates.some(item => item.workspaceId === contextId && item.path === fullPath)) {
-    candidates.push({ workspaceId: contextId, path: fullPath })
-  }
-  let lastError
-  for (const params of candidates) {
+  let lastError = outcome.err
+  if (contextId) {
     try {
-      await orca.host.call('editor.open', params)
-      return params
+      await orca.host.call('editor.open', { workspaceId: contextId, path: fullPath })
+      return { workspaceId: contextId, path: fullPath }
     } catch (error) {
       lastError = error
     }
   }
+
   orca.log?.(`editor.open failed for ${fullPath}: ${lastError?.code || lastError?.message || 'unknown'}`)
   if (lastError?.code === 'capability_denied' || lastError?.code === 'consent_required') {
     throw new SyncError('file_open', 'Orca 未授予打开编辑器标签页的权限，请重新审批加载插件。')
   }
-  throw new SyncError('file_open', '无法在 Orca 新标签页打开该文件（请确认文件所在目录已作为工作区在 Orca 中打开）。')
+  throw new SyncError('file_open', '无法在 Orca 新标签页打开该文件，请确认文件存在且目录可访问。')
 }
 
 async function listProjectTree(root, maxItems = 1000) {
@@ -133,6 +172,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
   let engine, connection, flow, settingsTimer, activeKey = ''
   let account = { phase: 'unknown', message: '正在检查登录状态…' }
   let projects = []
+  let customSites = []
   let uploadPlan
   let operation = null
   let manualDeletion = null
@@ -143,14 +183,14 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
   const config = () => orca.settings.get()
   const sessionPath = async (origin = site) => {
     const settings = await config()
-    const custom = origin === OVERLEAF ? settings.overleafSessionFile : settings.sessionFile
+    const custom = origin === SITE ? settings.sessionFile : origin === OVERLEAF ? settings.overleafSessionFile : ''
     return String(custom || defaultSession(origin))
   }
   const key = settings => JSON.stringify([settings.localDir, settings.projectUrl, settings.sessionFile, settings.overleafSessionFile])
   const snapshot = async () => {
     const settings = await config()
     return {
-      site, account, projects,
+      site, customSites: [...customSites], account, projects,
       binding: { localDir: settings.localDir || '', projectUrl: settings.projectUrl || '' },
       sync: engine?.snapshot() || { running: false, files: {}, progress: null },
       operation: operation ? { ...operation } : null
@@ -252,7 +292,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
     } catch (error) {
       projects = []
       account = error.code === 'ENOENT' || error.code === 'login_required'
-        ? { phase: 'signed_out', message: `请先登录 ${SITE_NAMES[site]}。` }
+        ? { phase: 'signed_out', message: `请先登录 ${siteDisplayName(site)}。` }
         : { phase: 'unknown', message: '暂时无法读取项目列表，请检查网络或重新登录。' }
     } finally { await current?.close() }
     const settings = await config()
@@ -284,15 +324,57 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
   const actions = {
     'app.status': snapshot,
     'site.select': async input => {
-      if (typeof input?.site !== 'string' || !Object.hasOwn(SITE_NAMES, input.site)) throw Error('请选择支持的站点。')
-      if (site === input.site) return snapshot()
+      let target
+      try { target = normalizeSiteOrigin(input?.site) }
+      catch (error) { throw new SyncError('site_input', error.message) }
+      if (!Object.hasOwn(SITE_NAMES, target)) {
+        registerCustomSite(target)
+        if (!customSites.includes(target)) {
+          customSites = await saveCustomSites([...customSites, target])
+        }
+      }
+      if (site === target) return snapshot()
       await flow?.close()
       flow = null
       uploadPlan = null
-      await setSettings({ site: input.site })
-      site = input.site
+      await setSettings({ site: target })
+      site = target
       projects = []
       return refresh()
+    },
+    'site.addCustom': async input => {
+      let target
+      try { target = normalizeSiteOrigin(input?.url) }
+      catch (error) { throw new SyncError('site_input', error.message) }
+      if (!Object.hasOwn(SITE_NAMES, target)) {
+        registerCustomSite(target)
+        if (!customSites.includes(target)) {
+          customSites = await saveCustomSites([...customSites, target])
+        }
+      }
+      await flow?.close()
+      flow = null
+      uploadPlan = null
+      await setSettings({ site: target })
+      site = target
+      projects = []
+      return refresh()
+    },
+    'site.removeCustom': async input => {
+      const target = typeof input?.url === 'string' ? input.url.trim() : ''
+      if (!target || Object.hasOwn(SITE_NAMES, target)) throw new SyncError('site_input', '内置站点不可删除。')
+      customSites = await saveCustomSites(customSites.filter(item => item !== target))
+      unregisterCustomSite(target)
+      if (site === target) {
+        await flow?.close()
+        flow = null
+        uploadPlan = null
+        await setSettings({ site: SITE })
+        site = SITE
+        projects = []
+        return refresh()
+      }
+      return snapshot()
     },
     'projects.refresh': refresh,
     'auth.begin': async () => {
@@ -723,7 +805,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
       if (!orca.host?.has) {
         return { opened: 'remote', path: rel, fullPath }
       }
-      await openInOrcaEditor(orca, fullPath)
+      await openInOrcaEditor(orca, fullPath, root)
       return { opened: 'host', path: rel, fullPath }
     },
     'project.deleteLocal': async input => {
@@ -862,7 +944,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
         }
         if (result.ok && name === 'project.openFile' && result.value?.fullPath) {
           try {
-            await openInOrcaEditor(orca, result.value.fullPath, workspace.id)
+            await openInOrcaEditor(orca, result.value.fullPath, null, workspace.id)
             return { ok: true, value: { ...result.value, opened: 'host' } }
           } catch (error) {
             return { ok: false, error: error.message }
@@ -881,7 +963,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
     }
     catch (error) {
       const safeMessages = ['请填写本地目录的绝对路径。', '请先登录并选择项目。', '请先登录再浏览目录。', '无法读取此目录，请检查访问权限或选择其他目录。', '请输入有效的文件夹名称。', '同名文件或文件夹已存在。', '无法新建文件夹，请检查目录权限。', '登录窗口已关闭。', '登录窗口已关闭，请重新登录。']
-      const explicitError = error instanceof SyncError && /^(upload_|rename_|delete_|history_|file_|pull_|link_)/.test(error.code)
+      const explicitError = error instanceof SyncError && /^(upload_|rename_|delete_|history_|file_|pull_|link_|site_)/.test(error.code)
       return { ok: false, error: safeMessages.includes(error.message) || explicitError ? error.message : '操作未完成，请检查网络、登录状态或目录权限后重试。' }
     }
     }
@@ -895,8 +977,14 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
   })
   return {
     bootstrap: () => serial(async () => {
+      customSites = await loadCustomSites().catch(() => [])
       const settings = await config()
-      if (typeof settings.site === 'string' && Object.hasOwn(SITE_NAMES, settings.site)) site = settings.site
+      if (typeof settings.site === 'string') {
+        try {
+          const savedSite = normalizeSiteOrigin(settings.site)
+          if (isKnownSite(savedSite)) site = savedSite
+        } catch { /* Fall back to default site. */ }
+      }
       await refresh()
       if (settings.enabled) await start().catch(() => {})
     }),

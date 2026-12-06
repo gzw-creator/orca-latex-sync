@@ -24,7 +24,12 @@
     </div>
   </div>
   <label for="site" data-zh="项目站点">Project site</label>
-  <select id="site" disabled><option value="https://latex.cstcloud.cn" data-zh="中国科技云">CSTCloud</option><option value="https://www.overleaf.com">Overleaf</option></select>
+  <div class="directory-field">
+    <select id="site" disabled><option value="https://latex.cstcloud.cn" data-zh="中国科技云">CSTCloud</option><option value="https://www.overleaf.com">Overleaf</option></select>
+    <button id="manageSites" class="icon-button" aria-label="Custom site URL" data-aria-zh="自定义站点 URL" title="Custom site URL" data-title-zh="自定义站点 URL">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+    </button>
+  </div>
   <p id="account" role="status" data-zh="正在检查登录…">Checking sign-in…</p>
   <button id="configureHostAction" class="primary" hidden data-zh="配置远程主机">Configure remote host</button>
   <button id="login" data-zh="中国科技云通行证登录">Sign in to CSTCloud</button>
@@ -86,7 +91,11 @@
 </dialog>
 <dialog id="directoryDialog" aria-labelledby="directoryTitle">
   <div class="dialog-head"><h3 id="directoryTitle" data-zh="选择本地目录">Choose a folder</h3><button id="closeDirectory" data-zh="取消">Cancel</button></div>
-  <p id="directoryPath" class="directory-path"></p>
+  <form id="directoryJumpForm" class="directory-field" style="margin:8px 0">
+    <input id="directoryPathInput" aria-label="Folder path" data-aria-zh="目录路径" placeholder="Enter or paste a folder path" data-placeholder-zh="输入或粘贴绝对路径，回车跳转" autocomplete="off">
+    <button type="submit" data-zh="前往">Go</button>
+  </form>
+  <p id="directoryPath" class="directory-path hint"></p>
   <div id="directoryPlaces" class="actions"></div>
   <p id="directoryStatus" role="status"></p>
   <ul id="directoryEntries"></ul>
@@ -194,6 +203,17 @@
       <button id="testHost" type="button" data-zh="测试连接">Test connection</button>
       <button id="saveHost" class="primary" data-zh="保存">Save</button>
     </div>
+  </form>
+</dialog>
+<dialog id="customSiteDialog" aria-labelledby="customSiteTitle">
+  <div class="dialog-head"><h3 id="customSiteTitle" data-zh="自定义站点 URL">Custom site URL</h3><button id="cancelCustomSite" data-zh="关闭">Close</button></div>
+  <p class="hint" data-zh="添加兼容 Overleaf 协议的自定义站点（如高校自建或课题组自托管 Overleaf 实例）。">Add any Overleaf-compatible site (such as a university or self-hosted Overleaf instance).</p>
+  <ul id="savedCustomSites" class="server-list"></ul>
+  <form id="customSiteForm">
+    <label for="customSiteUrl" data-zh="站点 URL">Site URL</label>
+    <input id="customSiteUrl" type="url" placeholder="https://overleaf.example.edu.cn" maxlength="512" required autocomplete="off">
+    <p id="customSiteStatus" role="status"></p>
+    <div class="dialog-actions"><button id="saveCustomSite" class="primary" data-zh="添加并切换">Add &amp; Switch</button></div>
   </form>
 </dialog>
 <div id="operationProgress" role="progressbar" hidden><span aria-hidden="true"></span></div>

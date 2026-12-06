@@ -2,17 +2,88 @@ import { chromium } from 'playwright'
 import { mkdir, chmod, readFile, writeFile, rename, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { homedir } from 'node:os'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 
 export const SITE = 'https://latex.cstcloud.cn'
 export const OVERLEAF = 'https://www.overleaf.com'
 export const SITE_NAMES = Object.freeze({ [SITE]: '中国科技云', [OVERLEAF]: 'Overleaf' })
 export const stateDir = () => path.join(process.env.XDG_STATE_HOME || path.join(homedir(), '.local/state'), 'cstcloud-latex-sync')
-export const defaultSession = (site = SITE) => path.join(stateDir(), site === OVERLEAF ? 'overleaf-session.json' : 'session.json')
+export const customSitesFile = () => path.join(stateDir(), 'custom-sites.json')
 
-export function projectId(url) {
+const registeredCustomSites = new Set()
+
+export function normalizeSiteOrigin(raw) {
+  if (typeof raw !== 'string') throw Error('请输入有效的站点 URL（例如 https://overleaf.example.edu.cn）。')
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 512) throw Error('请输入有效的站点 URL（例如 https://overleaf.example.edu.cn）。')
+  let parsed
+  try { parsed = new URL(trimmed) } catch { throw Error('站点 URL 格式无效，请包含 https:// 前缀。') }
+  if (parsed.username || parsed.password) throw Error('站点 URL 不能包含用户名或密码。')
+  const isLocalHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname)
+  if (parsed.protocol !== 'https:' && !isLocalHttp) {
+    throw Error('自定义站点必须使用 https://（仅本机自托管允许 http://localhost 或 http://127.0.0.1）。')
+  }
+  return parsed.origin
+}
+
+export function registerCustomSite(origin) {
+  const normalized = normalizeSiteOrigin(origin)
+  if (!Object.hasOwn(SITE_NAMES, normalized)) registeredCustomSites.add(normalized)
+  return normalized
+}
+
+export function unregisterCustomSite(origin) {
+  registeredCustomSites.delete(origin)
+}
+
+export function isKnownSite(origin) {
+  return Object.hasOwn(SITE_NAMES, origin) || registeredCustomSites.has(origin)
+}
+
+export function siteDisplayName(origin) {
+  if (Object.hasOwn(SITE_NAMES, origin)) return SITE_NAMES[origin]
+  try { return new URL(origin).host } catch { return String(origin || '') }
+}
+
+export async function loadCustomSites(file = customSitesFile()) {
+  try {
+    const raw = JSON.parse(await readFile(file, 'utf8'))
+    if (!Array.isArray(raw)) return []
+    const list = []
+    for (const item of raw) {
+      try {
+        const origin = registerCustomSite(item)
+        if (!Object.hasOwn(SITE_NAMES, origin) && !list.includes(origin)) list.push(origin)
+      } catch { /* Skip invalid custom site entry. */ }
+    }
+    return list
+  } catch (error) {
+    if (error.code === 'ENOENT') return []
+    throw error
+  }
+}
+
+export async function saveCustomSites(sites, file = customSitesFile()) {
+  const unique = []
+  for (const item of sites) {
+    const origin = registerCustomSite(item)
+    if (!Object.hasOwn(SITE_NAMES, origin) && !unique.includes(origin)) unique.push(origin)
+  }
+  await savePrivate(file, unique)
+  return unique
+}
+
+export const defaultSession = (site = SITE) => {
+  if (site === SITE) return path.join(stateDir(), 'session.json')
+  if (site === OVERLEAF) return path.join(stateDir(), 'overleaf-session.json')
+  const key = createHash('sha256').update(String(site)).digest('hex').slice(0, 12)
+  return path.join(stateDir(), `custom-${key}-session.json`)
+}
+
+export function projectId(url, allowedOrigin) {
   const parsed = new URL(url)
-  if (!Object.hasOwn(SITE_NAMES, parsed.origin) || parsed.username || parsed.password || !/^\/project\/[a-f\d]{24}\/?$/i.test(parsed.pathname) || parsed.search || parsed.hash) throw Error('请提供科技云或 Overleaf 的 /project/<24位ID> 项目 URL。')
+  const allowed = isKnownSite(parsed.origin) || (allowedOrigin && parsed.origin === allowedOrigin)
+  if (!allowed || parsed.username || parsed.password || !/^\/project\/[a-f\d]{24}\/?$/i.test(parsed.pathname) || parsed.search || parsed.hash) throw Error('请提供已配置站点的 /project/<24位ID> 项目 URL。')
   return parsed.pathname.split('/')[2]
 }
 

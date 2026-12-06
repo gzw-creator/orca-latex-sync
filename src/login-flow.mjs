@@ -9,8 +9,17 @@ const KEYS = new Set(['Enter', 'Tab', 'Shift+Tab', 'Backspace', 'Delete', 'Escap
 export function safeLoginURL(value, site = SITE) {
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' && !url.port && !url.username && !url.password
-      && (site === OVERLEAF ? url.origin === OVERLEAF : HOSTS.has(url.hostname))
+    if (url.username || url.password) return false
+    if (site === SITE) {
+      return url.protocol === 'https:' && !url.port && HOSTS.has(url.hostname)
+    }
+    if (site === OVERLEAF) {
+      return url.protocol === 'https:' && !url.port && url.origin === OVERLEAF
+    }
+    const target = new URL(site)
+    if (url.origin === target.origin) return true
+    // Custom institutional/self-hosted Overleaf instances may redirect to an HTTPS SSO provider.
+    return url.protocol === 'https:'
   } catch { return false }
 }
 
@@ -51,7 +60,7 @@ export class LoginFlow {
       })
       this.context.on('page', page => { this.page = page })
       this.page = await this.context.newPage()
-      await this.page.goto(this.site + (this.site === OVERLEAF ? '/login' : '/oidc/login'), { waitUntil: 'domcontentloaded', timeout: 30000 })
+      await this.page.goto(this.site + (this.site === SITE ? '/oidc/login' : '/login'), { waitUntil: 'domcontentloaded', timeout: 30000 })
       return await this.poll(this.id)
     } catch {
       await this.close()
