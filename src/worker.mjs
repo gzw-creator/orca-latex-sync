@@ -1,8 +1,9 @@
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { access, readFile, rm } from 'node:fs/promises'
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import chokidar from 'chokidar'
 import { SITE, OVERLEAF, SITE_NAMES, defaultSession, openSession, readSession, savePrivate, stateDir, projectId, normalizeSiteOrigin, registerCustomSite, unregisterCustomSite, isKnownSite, siteDisplayName, loadCustomSites, saveCustomSites } from './session.mjs'
 import { OverleafRemote, SyncError, SYNC_DOC_RE } from './remote.mjs'
 import { planUpload, buildProjectZip, importProject } from './project-upload.mjs'
@@ -71,21 +72,115 @@ async function findMatchingWorkspaces(orca, fullPath) {
     .sort((a, b) => b.norm.length - a.norm.length)
 }
 
-async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspace, isRemote) {
+async function waitForMatchingWorkspaces(orca, fullPath, attempts = 6, delayMs = 150) {
+  for (let i = 0; i < attempts; i++) {
+    const matches = await findMatchingWorkspaces(orca, fullPath)
+    if (matches.length) return matches
+    if (i + 1 < attempts) await new Promise(resolve => setTimeout(resolve, delayMs))
+  }
+  return []
+}
+
+async function registerLocalFolderInOrca(orca, folderPath) {
+  const cli = await resolveOrcaCli()
+  const { ELECTRON_RUN_AS_NODE: _ignored, ...cleanEnv } = process.env
+  await execFileAsync(cli, ['repo', 'add', '--path', path.resolve(folderPath), '--kind', 'folder', '--json'], {
+    env: cleanEnv,
+    timeout: 15000,
+    windowsHide: true
+  })
+}
+
+function sha256(buf) {
+  return createHash('sha256').update(buf).digest('hex')
+}
+
+function createRemoteEditorMirror(orca) {
+  const cacheRoot = path.join(stateDir(), 'ssh-editor-cache')
+  const entries = new Map() // normalized cacheFile -> { fs, root, rel, lastHash, saving }
+  let watcher = null
+  const ensureWatcher = async () => {
+    if (watcher) return
+    await mkdir(cacheRoot, { recursive: true })
+    watcher = chokidar.watch(cacheRoot, {
+      ignoreInitial: true,
+      awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 50 }
+    })
+    const onSave = async filePath => {
+      const key = normalizeFsPath(filePath)
+      const entry = entries.get(key)
+      if (!entry || entry.saving) return
+      try {
+        const buf = await readFile(filePath)
+        const hash = sha256(buf)
+        if (hash === entry.lastHash) return
+        entry.saving = true
+        entry.lastHash = hash
+        await entry.fs.writeBinary(entry.root, entry.rel, buf, { exclusive: false })
+      } catch (error) {
+        orca.log?.(`SSH mirror save-back failed for ${entry?.rel || filePath}: ${error?.message || 'unknown'}`)
+      } finally {
+        if (entry) entry.saving = false
+      }
+    }
+    watcher.on('change', filePath => { void onSave(filePath) })
+    watcher.on('add', filePath => { void onSave(filePath) })
+  }
+  return {
+    async open(fs, root, rel) {
+      const safeHost = String(fs.hostKey || 'remote').replace(/[^a-zA-Z0-9._-]+/g, '_')
+      const baseName = String(fs.basename(root) || 'project').replace(/[^a-zA-Z0-9._-]+/g, '_')
+      const slug = `${safeHost}__${baseName}_${createHash('sha256').update(`${fs.hostKey}:${root}`).digest('hex').slice(0, 8)}`
+      const projectCacheDir = path.join(cacheRoot, slug)
+      const cacheFile = path.resolve(projectCacheDir, ...rel.split('/'))
+      if (!cacheFile.startsWith(path.resolve(cacheRoot) + path.sep)) {
+        throw new SyncError('file_input', '文件路径无效。')
+      }
+      const { buffer } = await fs.readBinary(root, rel)
+      await mkdir(path.dirname(cacheFile), { recursive: true })
+      const key = normalizeFsPath(cacheFile)
+      const hash = sha256(buffer)
+      entries.set(key, { fs, root, rel, lastHash: hash, saving: false })
+      await writeFile(cacheFile, buffer)
+      await ensureWatcher()
+      let matches = await findMatchingWorkspaces(orca, cacheFile)
+      if (!matches.length) {
+        await registerLocalFolderInOrca(orca, cacheRoot)
+        matches = await waitForMatchingWorkspaces(orca, cacheFile)
+      }
+      for (const { ws, norm } of matches) {
+        const relInWs = String(cacheFile).replaceAll('\\', '/').slice(norm.length + 1)
+        for (const params of relInWs ? [{ workspaceId: ws.id, path: relInWs }, { workspaceId: ws.id, path: cacheFile }] : [{ workspaceId: ws.id, path: cacheFile }]) {
+          try {
+            await orca.host.call('editor.open', params)
+            return { ...params, mirrored: true, cacheFile }
+          } catch { /* try next */ }
+        }
+      }
+      throw new SyncError('file_open', '无法在 Orca 新标签页打开远程文件。')
+    },
+    async close() {
+      entries.clear()
+      const current = watcher
+      watcher = null
+      if (current) await current.close().catch(() => {})
+    }
+  }
+}
+
+async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspace, fs, rel, remoteMirror) {
   if (!orca.host?.has || !orca.host.has('editor.open')) {
     throw new SyncError('file_open', '当前环境不支持在 Orca 标签页中打开文件。')
   }
+  const isRemote = Boolean(fs?.isRemote)
   const tryOpenMatches = async matches => {
     let err
     for (const { ws, norm } of matches) {
-      const rel = String(fullPath).replaceAll('\\', '/').slice(norm.length + 1)
-      const attempts = rel ? [{ workspaceId: ws.id, path: rel }, { workspaceId: ws.id, path: fullPath }] : [{ workspaceId: ws.id, path: fullPath }]
+      const relPath = String(fullPath).replaceAll('\\', '/').slice(norm.length + 1)
+      const attempts = relPath ? [{ workspaceId: ws.id, path: relPath }, { workspaceId: ws.id, path: fullPath }] : [{ workspaceId: ws.id, path: fullPath }]
       for (const params of attempts) {
         try {
           await orca.host.call('editor.open', params)
-          if (orca.host.has('workspace.open')) {
-            await orca.host.call('workspace.open', { workspaceId: ws.id }).catch(() => {})
-          }
           return params
         } catch (error) {
           err = error
@@ -109,20 +204,23 @@ async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspace, is
   // For local folders not yet registered in Orca, add as a folder workspace via the native Orca CLI launcher.
   if (!isRemote && boundRoot && path.isAbsolute(boundRoot)) {
     try {
-      const cli = await resolveOrcaCli()
-      const { ELECTRON_RUN_AS_NODE: _ignored, ...cleanEnv } = process.env
-      await execFileAsync(cli, ['repo', 'add', '--path', path.resolve(boundRoot), '--kind', 'folder', '--json'], {
-        env: cleanEnv,
-        timeout: 15000,
-        windowsHide: true
-      })
-      matches = await findMatchingWorkspaces(orca, fullPath)
+      await registerLocalFolderInOrca(orca, boundRoot)
+      matches = await waitForMatchingWorkspaces(orca, fullPath)
       if (matches.length) {
         outcome = await tryOpenMatches(matches)
         if (outcome.workspaceId) return outcome
       }
     } catch (error) {
       orca.log?.(`orca repo add failed for ${boundRoot}: ${error?.message || 'unknown'}`)
+    }
+  }
+
+  // For remote SSH files not inside any Orca workspace, open via a live local mirror that auto-saves back over SSH.
+  if (isRemote && remoteMirror && boundRoot && rel) {
+    try {
+      return await remoteMirror.open(fs, boundRoot, rel)
+    } catch (error) {
+      orca.log?.(`SSH mirror open failed for ${fullPath}: ${error?.message || 'unknown'}`)
     }
   }
 
@@ -163,6 +261,7 @@ async function writeRemoteBinding(hostKey, patch) {
 
 export function createController(orca, { open = openSession, Login = LoginFlow, projectsFrom = listProjects, Remote = OverleafRemote, Engine = SyncEngine, pull = initializeLocal, upload = importProject, renameRemote = renameProject, workspaceRouter, localFs = createLocalFs() } = {}) {
   const runners = new Map() // hostKey -> { engine, connection, activeKey }
+  const remoteMirror = createRemoteEditorMirror(orca)
   let flow, settingsTimer
   let account = { phase: 'unknown', message: '正在检查登录状态…' }
   let projects = []
@@ -743,7 +842,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
       const fullPath = fs.resolveFile(root, rel)
       const info = await fs.lstat(fullPath).catch(() => null)
       if (!info?.isFile || info.isSymbolicLink) throw new SyncError('file_input', '文件不存在或无法打开。')
-      await openInOrcaEditor(orca, fullPath, root, workspace, fs.isRemote)
+      await openInOrcaEditor(orca, fullPath, root, workspace, fs, rel, remoteMirror)
       return { opened: 'host', path: rel, fullPath }
     },
     'project.saveFile': async (input, fs) => {
@@ -912,7 +1011,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
       await refresh(localFs)
       if (settings.enabled) await start(localFs).catch(() => {})
     }),
-    dispose: async () => { clearTimeout(settingsTimer); subscription?.dispose(); workspaceRouter?.close(); await tail; await flow?.close(); await stopAll() }
+    dispose: async () => { clearTimeout(settingsTimer); subscription?.dispose(); workspaceRouter?.close(); await tail; await flow?.close(); await remoteMirror.close(); await stopAll() }
   }
 }
 
