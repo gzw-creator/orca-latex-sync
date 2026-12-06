@@ -369,8 +369,10 @@ function showLogin(value) {
   if (value.image) {
     $('loginScreen').src = value.image
     $('loginScreen').hidden = false
+    $('loginHint').textContent = ''
+  } else if (value.origin === $('site').value) {
+    $('loginHint').textContent = tr('Completing sign-in…', '正在完成登录验证…')
   }
-  $('loginHint').textContent = ''
 }
 function sendInput(data) {
   if (!flow || flow.phase !== 'waiting') return

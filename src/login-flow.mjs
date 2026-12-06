@@ -67,8 +67,9 @@ export class LoginFlow {
     // Do not probe the target site while the user is on a third-party SSO domain
     // or starting OIDC login, otherwise background /project requests can overwrite
     // the server-side OIDC authorization state cookie.
-    const isCallbackOrApp = url.origin === this.site && (/^\/oidc\/callback(?:\/|$)/.test(url.pathname) || /^\/project(?:\/|$)/.test(url.pathname))
-    const canProbe = url.origin === this.site && !/^\/oidc\/login(?:\/|$)/.test(url.pathname)
+    const isCallback = url.origin === this.site && /^\/(?:oidc|oauth)\/callback(?:\/|$)/i.test(url.pathname)
+    const isCallbackOrApp = isCallback || (url.origin === this.site && /^\/project(?:\/|$)/i.test(url.pathname))
+    const canProbe = url.origin === this.site && !/^\/(?:oidc|oauth)\/login(?:\/|$)/i.test(url.pathname)
     if (canProbe && !this.probe && (isCallbackOrApp || Date.now() - this.lastCheck > 1500)) {
       this.lastCheck = Date.now()
       this.probe = this.verify(this.context, this.site).catch(() => false)
@@ -88,9 +89,18 @@ export class LoginFlow {
         this.phase = 'authenticated'
         return { phase: 'authenticated', flowId }
       }
-      if (isCallbackOrApp && verified === pending) {
+      if (isCallbackOrApp) {
         return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
       }
+    }
+    if (isCallbackOrApp) {
+      return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
+    }
+    const isJsonDoc = typeof this.page.evaluate === 'function'
+      ? await this.page.evaluate(() => document.contentType === 'application/json').catch(() => false)
+      : false
+    if (isJsonDoc) {
+      return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
     }
     let image
     try { image = await this.page.screenshot({ type: 'jpeg', quality: 92, timeout: 2000 }) }
