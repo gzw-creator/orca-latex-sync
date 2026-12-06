@@ -75,7 +75,7 @@ async function findMatchingWorkspaces(orca, fullPath) {
     .sort((a, b) => b.norm.length - a.norm.length)
 }
 
-async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspaceId) {
+async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspace) {
   if (!orca.host?.has || !orca.host.has('editor.open')) {
     throw new SyncError('file_open', '当前环境不支持在 Orca 标签页中打开文件。')
   }
@@ -100,6 +100,13 @@ async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspaceId) 
   }
 
   let matches = await findMatchingWorkspaces(orca, fullPath)
+  if (!matches.length && fallbackWorkspace?.id && fallbackWorkspace?.path) {
+    const norm = normalizeFsPath(fallbackWorkspace.path)
+    const targetNorm = normalizeFsPath(fullPath)
+    if (targetNorm === norm || targetNorm.startsWith(norm + '/')) {
+      matches = [{ ws: { id: fallbackWorkspace.id, path: fallbackWorkspace.path }, norm }]
+    }
+  }
   let outcome = matches.length ? await tryOpenMatches(matches) : {}
   if (outcome.workspaceId) return outcome
 
@@ -122,7 +129,7 @@ async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspaceId) 
     }
   }
 
-  const contextId = fallbackWorkspaceId || (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId
+  const contextId = fallbackWorkspace?.id || (await orca.host.call('workspace.readContext').catch(() => null))?.workspaceId
   let lastError = outcome.err
   if (contextId) {
     try {
@@ -922,7 +929,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
         }
         if (result.ok && name === 'project.openFile' && result.value?.fullPath) {
           try {
-            await openInOrcaEditor(orca, result.value.fullPath, null, workspace.id)
+            await openInOrcaEditor(orca, result.value.fullPath, null, workspace)
             return { ok: true, value: { ...result.value, opened: 'host' } }
           } catch (error) {
             return { ok: false, error: error.message }
