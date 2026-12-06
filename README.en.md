@@ -46,10 +46,9 @@ Setting up and maintaining a local LaTeX compilation toolchain (such as TeX Live
 All settings are managed visually inside the **latex-sync** panel:
 
 - **Language**: Switch between **English** and **Chinese** from the top-right selector.
-- **Target Host (Local / Remote Server)**: Choose from the top **Target host** dropdown:
-  - **Auto (follow workspace)**: Uses your local machine for local workspaces and accesses remote workspaces directly over SSH.
-  - **This computer**: Always operates on local folders.
-  - **Remote server**: Click the gear icon to open **Remote server connections**. Pick an alias directly from your local `~/.ssh/config` or enter `user@host` and optional SSH port (nothing needs to be installed on the remote server), click **Test connection**, and save (stored privately on your machine; see [remote-hosts.example.json](remote-hosts.example.json)).
+- **Target Host (Scoped to Active Orca Workspace)**:
+  - In a **local workspace**, the target host is automatically locked to **This computer**.
+  - In a **remote workspace**, the target host is automatically scoped to that remote host. Click the gear icon to configure its SSH host alias (picked from `~/.ssh/config` or entered as `user@host`) and optional SSH port—nothing needs to be installed on the remote server—then click **Test connection** and save (stored privately on your machine; see [remote-hosts.example.json](remote-hosts.example.json)).
 - **Project Site**: Choose **CSTCloud**, **Overleaf**, or click the globe icon to add any **custom Overleaf-compatible site URL** (sessions are kept isolated per site).
 
 ## Workflow

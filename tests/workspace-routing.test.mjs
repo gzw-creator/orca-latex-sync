@@ -160,17 +160,6 @@ test('workspace router surfaces unconfigured remote host and connects directly o
       assert.equal(sshCalls.at(-1).target.sshHost, 'remote-box')
       assert.equal(sshCalls.at(-1).target.sshPort, 2222)
 
-      const switchedLocal = await handlers.get('host.select')({
-        workspaceId: 'repo-42::/srv/paper',
-        input: { mode: 'local' }
-      })
-      assert.equal(switchedLocal.ok, true)
-      const localView = await handlers.get('app.status')({})
-      assert.equal(localView.ok, true)
-      assert.equal(localView.value.workspace.host, '本机')
-      assert.equal(localView.value.workspace.routing.mode, 'local')
-
-      await handlers.get('host.select')({ workspaceId: 'repo-42::/srv/paper', input: { mode: 'auto' } })
       const after = await handlers.get('app.status')({})
       assert.equal(after.ok, true)
       assert.equal(after.value.account.phase, 'signed_out')
@@ -178,6 +167,8 @@ test('workspace router surfaces unconfigured remote host and connects directly o
       assert.equal(after.value.workspace.host, 'Lab Server')
       assert.equal(after.value.workspace.target.sshHost, 'remote-box')
       assert.equal(after.value.workspace.target.sshPort, 2222)
+      assert.equal(after.value.workspace.routing.servers.length, 1)
+      assert.equal(after.value.workspace.routing.servers[0].sshHost, 'remote-box')
     } finally { await controller.dispose() }
   } finally { await rm(dir, { recursive: true, force: true }) }
 })

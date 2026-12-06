@@ -618,19 +618,28 @@ function serverTitle(server) {
 }
 function renderHostSelector(routing) {
   const select = $('hostTarget')
+  const isRemoteWs = Boolean(activeWorkspace?.remote)
   const servers = routing.servers || []
-  const currentVal = routing.mode === 'remote' && routing.selectedServer ? `remote:${routing.selectedServer}` : routing.mode || 'auto'
-  const options = [
-    ['auto', tr('Auto (follow workspace)', '自动（跟随当前工作区）')],
-    ['local', tr('This computer', '本机')],
-    ...servers.map(server => [`remote:${server.id}`, `${tr('Remote', '远程')} · ${serverTitle(server)}`]),
-    ['__add__', tr('+ Add remote server…', '+ 添加远程服务器…')]
-  ]
+  let options
+  if (!isRemoteWs) {
+    options = [['local', tr('This computer (current workspace)', '本机（当前工作区）')]]
+    select.disabled = true
+    $('configureHost').hidden = true
+  } else {
+    options = servers.length
+      ? [
+          ...servers.map(server => [`remote:${server.id}`, `${tr('Remote', '远程')} · ${serverTitle(server)}`]),
+          ['__add__', tr('Edit SSH connection…', '编辑 SSH 连接…')]
+        ]
+      : [['__add__', tr('Configure SSH for current workspace…', '为当前远程工作区配置 SSH…')]]
+    select.disabled = false
+    $('configureHost').hidden = false
+  }
   if (select.options.length !== options.length ||
       options.some(([val, text], idx) => select.options[idx].value !== val || select.options[idx].text !== text)) {
     select.replaceChildren(...options.map(([val, text]) => new Option(text, val)))
   }
-  select.value = options.some(([val]) => val === currentVal) ? currentVal : 'auto'
+  select.value = options[0][0]
   select.dataset.current = select.value
 }
 function fillHostForm(server) {
@@ -680,8 +689,7 @@ function currentHostPayload() {
     id: editingServerId || undefined,
     label: $('hostLabel').value.trim() || undefined,
     sshHost: $('hostSshName').value.trim(),
-    sshPort: $('hostSshPort').value.trim() ? Number($('hostSshPort').value) : undefined,
-    switchTo: $('hostSwitch').checked
+    sshPort: $('hostSshPort').value.trim() ? Number($('hostSshPort').value) : undefined
   }
 }
 async function openHostDialog() {
@@ -690,7 +698,6 @@ async function openHostDialog() {
   $('hostIdValue').textContent = remoteWs ? `${tr('Current workspace host ID', '当前远程工作区主机 ID')}: ${activeWorkspace.hostId}` : ''
   $('hostIdValue').hidden = !remoteWs
   fillHostForm(activeWorkspace?.target ? { ...activeWorkspace.target } : null)
-  $('hostSwitch').checked = !remoteWs || activeWorkspace?.routing?.mode === 'remote'
   $('hostStatus').textContent = ''
   $('savedServers').replaceChildren()
   $('sshPresetRow').hidden = true

@@ -156,36 +156,6 @@ export function createWorkspaceRouter(orca, options = {}) {
       }
       if (!cachedRow) throw Error('无法识别当前工作区的主机。')
       const detectedHostId = cachedRow.hostId || 'local'
-      const servers = listConfiguredServers(config)
-      const routing = { mode: config.mode, selectedServer: config.selectedServer || '', servers }
-
-      if (config.mode === 'local') {
-        return {
-          id: context.workspaceId,
-          name: cachedRow.name,
-          path: cachedRow.path,
-          hostId: detectedHostId,
-          host: '本机',
-          target: null,
-          unconfigured: false,
-          routing
-        }
-      }
-
-      if (config.mode === 'remote') {
-        const selected = servers.find(item => item.id === config.selectedServer)
-        const target = selected ? { hostId: selected.id, ...validateHostTarget(selected) } : null
-        return {
-          id: context.workspaceId,
-          name: cachedRow.name,
-          path: cachedRow.path,
-          hostId: detectedHostId,
-          host: target ? (target.label || target.sshHost) : '远程服务器',
-          target,
-          unconfigured: !target,
-          routing
-        }
-      }
 
       if (detectedHostId === 'local') {
         return {
@@ -196,11 +166,12 @@ export function createWorkspaceRouter(orca, options = {}) {
           host: '本机',
           target: null,
           unconfigured: false,
-          routing
+          routing: { mode: 'local', selectedServer: '', servers: [] }
         }
       }
       const entry = config.hosts[detectedHostId]
       const target = entry ? { hostId: detectedHostId, ...entry } : null
+      const scopedServers = target ? [{ id: serverKey(target), ...entry }] : []
       return {
         id: context.workspaceId,
         name: cachedRow.name,
@@ -209,7 +180,11 @@ export function createWorkspaceRouter(orca, options = {}) {
         host: target ? (target.label || target.sshHost) : detectedHostId,
         target,
         unconfigured: !target,
-        routing
+        routing: {
+          mode: target ? 'remote' : 'auto',
+          selectedServer: target ? serverKey(target) : '',
+          servers: scopedServers
+        }
       }
     },
     async listConfig() {
@@ -247,10 +222,8 @@ export function createWorkspaceRouter(orca, options = {}) {
       if (bindHostId && bindHostId !== 'local' && input?.bindWorkspace !== false) {
         config.hosts[bindHostId] = target
       }
-      if (input?.switchTo === true) {
-        config.mode = 'remote'
-        config.selectedServer = id
-      }
+      config.mode = 'auto'
+      config.selectedServer = ''
       await savePrivate(configFile, config)
       resetCache()
       return { id, target, mode: config.mode, selectedServer: config.selectedServer, servers: listConfiguredServers(config) }
