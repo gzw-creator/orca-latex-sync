@@ -11,8 +11,12 @@
 #reloadPanel{width:28px;height:28px;border-color:transparent;background:transparent}#reloadPanel:hover{background:#8883}#reloadPanel.spinning svg{animation:panel-spin .6s linear infinite}@keyframes panel-spin{to{transform:rotate(360deg)}}
 #logout{background:transparent}
 #workspaceLocation{margin:0;min-width:0}
-.workspace-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 8px}
-#configureHost{width:34px;height:34px;flex:none}
+.workspace-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 4px}
+.host-meta{display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12px}
+.host-meta-label{opacity:.7;white-space:nowrap}
+.host-meta-value{font-weight:500;min-width:0;overflow-wrap:anywhere}
+#configureHost{width:26px;height:26px;border-color:transparent;background:transparent;flex:none}
+#configureHost svg{width:15px;height:15px}
 #hostStatus:empty{display:none}
 .checkbox-row{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;cursor:pointer}
 .checkbox-row input{width:auto;margin:0}

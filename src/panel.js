@@ -617,30 +617,18 @@ function serverTitle(server) {
   return server.label ? `${server.label} (${endpoint})` : endpoint
 }
 function renderHostSelector(routing) {
-  const select = $('hostTarget')
+  const label = $('hostTarget')
   const isRemoteWs = Boolean(activeWorkspace?.remote)
   const servers = routing.servers || []
-  let options
   if (!isRemoteWs) {
-    options = [['local', tr('This computer (current workspace)', '本机（当前工作区）')]]
-    select.disabled = true
+    label.textContent = tr('This computer', '本机')
     $('configureHost').hidden = true
   } else {
-    options = servers.length
-      ? [
-          ...servers.map(server => [`remote:${server.id}`, `${tr('Remote', '远程')} · ${serverTitle(server)}`]),
-          ['__add__', tr('Edit SSH connection…', '编辑 SSH 连接…')]
-        ]
-      : [['__add__', tr('Configure SSH for current workspace…', '为当前远程工作区配置 SSH…')]]
-    select.disabled = false
+    label.textContent = servers.length
+      ? `${tr('Remote', '远程')} · ${serverTitle(servers[0])}`
+      : tr('Remote (SSH not configured)', '远程（尚未配置 SSH）')
     $('configureHost').hidden = false
   }
-  if (select.options.length !== options.length ||
-      options.some(([val, text], idx) => select.options[idx].value !== val || select.options[idx].text !== text)) {
-    select.replaceChildren(...options.map(([val, text]) => new Option(text, val)))
-  }
-  select.value = options[0][0]
-  select.dataset.current = select.value
 }
 function fillHostForm(server) {
   editingServerId = server?.id || ''
@@ -723,32 +711,6 @@ $('sshPreset').onchange = () => {
   if (!$('sshPreset').value) return
   $('hostSshName').value = $('sshPreset').value
   if (!$('hostLabel').value) $('hostLabel').value = $('sshPreset').value
-}
-$('hostTarget').onchange = () => {
-  const next = $('hostTarget').value
-  const previous = $('hostTarget').dataset.current || 'auto'
-  if (next === '__add__') {
-    $('hostTarget').value = previous
-    void openHostDialog()
-    return
-  }
-  if (busy || closed) { $('hostTarget').value = previous; return }
-  $('hostTarget').disabled = true
-  void action(async () => {
-    try {
-      const payload = next.startsWith('remote:')
-        ? { mode: 'remote', serverId: next.slice('remote:'.length) }
-        : { mode: next }
-      await request('host.select', payload)
-      $('uploadResult').hidden = true
-      schedulePoll(0)
-    } catch (e) {
-      $('hostTarget').value = previous
-      throw e
-    } finally {
-      $('hostTarget').disabled = false
-    }
-  })
 }
 $('configureHost').onclick = () => void openHostDialog()
 $('configureHostAction').onclick = () => void openHostDialog()
