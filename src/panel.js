@@ -22,12 +22,9 @@ function applyLanguage() {
 const messages = {
   '无法识别当前工作区的主机。': 'Could not identify the current workspace host.',
   '请先在 Orca 中选中工作区。': 'Select a workspace in Orca first.',
-  '当前远程主机尚未配置 latex-sync 服务。': 'The current host has no latex-sync service configured.',
+  '当前远程主机尚未配置 SSH 连接。': 'The current host has no SSH connection configured.',
   '请输入有效的 SSH 主机别名或 user@host（不能以 - 开头，不能包含空格）。': 'Enter a valid SSH host alias or user@host (no spaces or leading -).',
-  '服务端口必须为 1024 到 65535 之间的整数。': 'Service port must be an integer between 1024 and 65535.',
   'SSH 端口必须为 1 到 65535 之间的整数。': 'SSH port must be an integer between 1 and 65535.',
-  '远端 Node 路径无效。': 'Invalid remote Node path.',
-  '远端桥接脚本路径无效。': 'Invalid remote bridge script path.',
   '当前环境不支持在 Orca 标签页中打开文件。': 'Opening files in an Orca editor tab is not available in this environment.',
   'Orca 未授予打开编辑器标签页的权限，请重新审批加载插件。': 'Orca has not granted permission to open editor tabs. Reload and approve the plugin.',
   '无法在 Orca 新标签页打开该文件（请确认文件所在目录已作为工作区在 Orca 中打开）。': 'Could not open this file in an Orca tab. Make sure its folder is open as an Orca workspace.',
@@ -78,7 +75,7 @@ const messages = {
 }
 function localizedMessage(message, fallback = 'The operation could not be completed. Check your connection, sign-in, or file permissions.') {
   if (language === 'zh') return /^[\x00-\x7F]+$/.test(message) ? messages[message] || message : message
-  if (message.startsWith('无法连接 ')) return 'Cannot connect to ' + message.split(' ')[1] + '. Check SSH and the remote sync service.'
+  if (message.startsWith('无法连接 ')) return 'Cannot connect to ' + message.split(' ')[1] + '. Check SSH access.'
   if (message.includes('原文件保留在 ')) return 'The original was saved at ' + message.split('原文件保留在 ')[1].split('，')[0] + '. Check the local files before resuming sync.'
   return /[\u3400-\u9fff]/.test(message) ? messages[message] || fallback : message
 }
@@ -285,7 +282,7 @@ function render(value) {
   const siteName = labelForSite(selected)
   const remoteId = value.workspace?.hostId || ''
   $('account').textContent = unconfigured
-    ? tr(`Remote host (${remoteId}) is not configured yet.`, `当前远程主机（${remoteId}）尚未配置 latex-sync 服务。`)
+    ? tr(`Remote host (${remoteId}) is not configured yet.`, `当前远程主机（${remoteId}）尚未配置 SSH 连接。`)
     : ({
         authenticated: tr(`Signed in · ${value.projects.length} project(s)`, `已登录 · ${value.projects.length} 个项目`),
         signed_out: tr(`Sign in to ${siteName}.`, `请先登录 ${siteName}。`),
@@ -616,7 +613,7 @@ $('historyDialog').oncancel = event => { if (switchingHistory) event.preventDefa
 
 let savingHost = false, editingServerId = ''
 function serverTitle(server) {
-  const endpoint = `${server.sshHost}:${server.port}`
+  const endpoint = server.sshPort ? `${server.sshHost}:${server.sshPort}` : server.sshHost
   return server.label ? `${server.label} (${endpoint})` : endpoint
 }
 function renderHostSelector(routing) {
@@ -641,9 +638,6 @@ function fillHostForm(server) {
   $('hostLabel').value = server?.label || ''
   $('hostSshName').value = server?.sshHost || ''
   $('hostSshPort').value = server?.sshPort ? String(server.sshPort) : ''
-  $('hostPort').value = String(server?.port || 8765)
-  $('hostNode').value = server?.node || ''
-  $('hostBridge').value = server?.bridge || ''
 }
 function renderSavedServers(servers) {
   const list = $('savedServers')
@@ -655,7 +649,7 @@ function renderSavedServers(servers) {
     title.textContent = server.label || server.sshHost
     const detail = document.createElement('span')
     detail.className = 'hint'
-    detail.textContent = `${server.sshHost}${server.sshPort ? ` (SSH ${server.sshPort})` : ''} · :${server.port}`
+    detail.textContent = server.sshPort ? `${server.sshHost} (SSH ${server.sshPort})` : server.sshHost
     info.append(title, detail)
     const actions = document.createElement('div')
     actions.className = 'server-actions'
@@ -687,9 +681,6 @@ function currentHostPayload() {
     label: $('hostLabel').value.trim() || undefined,
     sshHost: $('hostSshName').value.trim(),
     sshPort: $('hostSshPort').value.trim() ? Number($('hostSshPort').value) : undefined,
-    port: Number($('hostPort').value),
-    node: $('hostNode').value.trim() || undefined,
-    bridge: $('hostBridge').value.trim() || undefined,
     switchTo: $('hostSwitch').checked
   }
 }
@@ -763,7 +754,7 @@ $('testHost').onclick = () => action(async () => {
   try {
     const res = await request('host.test', currentHostPayload())
     $('hostStatus').textContent = res.reachable
-      ? tr(`Connected to ${$('hostSshName').value.trim()}:${$('hostPort').value}`, res.message)
+      ? tr(`SSH connected to ${$('hostSshName').value.trim()}`, res.message)
       : localizedMessage(res.message)
   } catch (e) { $('hostStatus').textContent = e.message }
   finally {

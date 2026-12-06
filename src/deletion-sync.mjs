@@ -1,43 +1,15 @@
-import path from 'node:path'
-import { lstat, mkdtemp, rename, rmdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-
-async function folderIdentity(directory) {
-  try {
-    const info = await lstat(directory, { bigint: true })
-    return info.isDirectory() ? `${info.dev}:${info.ino}` : false
-  } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
-    return false
-  }
-}
-
-async function childIdentity(root, relative) {
-  let current = root
-  let identity
-  for (const segment of relative.split('/')) {
-    if (!segment || ['.', '..'].includes(segment) || /[\\:*?"<>|]/.test(segment)) return false
-    current = path.join(current, segment)
-    identity = await folderIdentity(current)
-    if (!identity) return identity
-  }
-  return identity
-}
+import { createLocalFs } from './fs-adapter.mjs'
 
 export async function quarantine(directory) {
-  const parent = path.dirname(directory)
-  if (parent === directory) throw Error('A filesystem root cannot be moved.')
-  const recovery = await mkdtemp(path.join(parent, '.latex-sync-trash-'))
-  const destination = path.join(recovery, path.basename(directory))
-  try { await rename(directory, destination) }
-  catch (error) { await rmdir(recovery).catch(() => {}); throw error }
-  return destination
+  return createLocalFs().quarantine(directory)
 }
 
 export class DeletionSync {
-  constructor(root, remote) {
+  constructor(root, remote, fs = createLocalFs()) {
     this.root = root
     this.remote = remote
+    this.fs = fs
     this.folders = new Map()
     this.suppressed = new Map()
     this.pending = null
@@ -48,7 +20,7 @@ export class DeletionSync {
 
   async initialize() {
     if (typeof this.remote.lifecycle !== 'function') return
-    this.rootIdentity = await folderIdentity(this.root)
+    this.rootIdentity = await this.fs.folderIdentity(this.root)
     await this.remember(this.remote.folders ?? new Map())
     this.ready = true
   }
@@ -56,7 +28,7 @@ export class DeletionSync {
   async remember(folders) {
     for (const [relative, remoteId] of folders) {
       if (this.folders.has(relative)) continue
-      const identity = await childIdentity(this.root, relative)
+      const identity = await this.fs.childIdentity(this.root, relative)
       if (identity) this.folders.set(relative, { remoteId, identity })
     }
   }
@@ -77,7 +49,7 @@ export class DeletionSync {
       return
     }
     this.remoteUnavailable = false
-    const root = await folderIdentity(this.root)
+    const root = await this.fs.folderIdentity(this.root)
     if (lifecycle === 'trashed' || root === null) {
       const side = lifecycle === 'trashed' && root && root === this.rootIdentity
         ? 'remote' : lifecycle === 'active' && root === null && this.rootIdentity && this.remote.owner ? 'local' : null
@@ -96,7 +68,7 @@ export class DeletionSync {
     let candidate = null
     for (const [relative, saved] of this.folders) {
       if ([...this.suppressed.keys()].some(parent => relative.startsWith(parent + '/'))) continue
-      const identity = await childIdentity(this.root, relative)
+      const identity = await this.fs.childIdentity(this.root, relative)
       const current = folders.get(relative)
       if (current && identity) {
         this.folders.set(relative, { remoteId: current, identity })
@@ -139,7 +111,7 @@ export class DeletionSync {
     }
     let recoveryPath = null
     if (current.side === 'remote') {
-      recoveryPath = await quarantine(current.relative ? path.join(this.root, current.relative) : this.root)
+      recoveryPath = await this.fs.quarantine(current.relative ? this.fs.join(this.root, current.relative) : this.root)
     } else if (!current.relative) await this.remote.trashProject()
     else await this.remote.removeFolder(current.remoteId)
     this.pending = null

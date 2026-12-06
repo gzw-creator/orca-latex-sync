@@ -155,7 +155,7 @@
 </dialog>
 <dialog id="hostDialog" aria-labelledby="hostTitle">
   <div class="dialog-head"><h3 id="hostTitle" data-zh="远程服务器连接">Remote server connections</h3><button id="cancelHost" data-zh="关闭">Close</button></div>
-  <p class="hint" data-zh="配置远程服务器连接，可在面板顶部随时在本机与远程服务器之间切换。配置仅保存在本机状态目录。">Configure remote servers to sync remote folders with online projects. Saved locally on this computer.</p>
+  <p class="hint" data-zh="通过本机 SSH 直连远程目录，远程服务器无需安装任何插件或服务。配置仅保存在本机。">Connect directly to remote folders over SSH — nothing needs to be installed on the remote server. Saved locally on this computer.</p>
   <ul id="savedServers" class="server-list"></ul>
   <form id="hostForm">
     <p id="hostIdValue" class="directory-path hint" hidden></p>
@@ -167,23 +167,8 @@
     <input id="hostLabel" placeholder="e.g. Lab Server" data-placeholder-zh="例如 实验室服务器" maxlength="60" autocomplete="off">
     <label for="hostSshName" data-zh="SSH 主机别名或 user@host">SSH host alias or user@host</label>
     <input id="hostSshName" placeholder="e.g. my-server or alice@192.168.1.10" data-placeholder-zh="例如 my-server 或 alice@192.168.1.10" maxlength="128" required autocomplete="off">
-    <div class="port-grid">
-      <div>
-        <label for="hostSshPort" data-zh="SSH 端口（可选）">SSH port (optional)</label>
-        <input id="hostSshPort" type="number" min="1" max="65535" placeholder="22">
-      </div>
-      <div>
-        <label for="hostPort" data-zh="latex-sync 服务端口">latex-sync service port</label>
-        <input id="hostPort" type="number" min="1024" max="65535" value="8765" required>
-      </div>
-    </div>
-    <details class="host-advanced">
-      <summary data-zh="高级路径（可选）">Advanced paths (optional)</summary>
-      <label for="hostNode" data-zh="远端 Node 路径">Remote Node path</label>
-      <input id="hostNode" placeholder="/usr/bin/node" maxlength="512" autocomplete="off">
-      <label for="hostBridge" data-zh="远端桥接脚本路径">Remote bridge script</label>
-      <input id="hostBridge" placeholder="/opt/cstcloud-latex-sync/src/ssh-bridge.mjs" maxlength="512" autocomplete="off">
-    </details>
+    <label for="hostSshPort" data-zh="SSH 端口（可选）">SSH port (optional)</label>
+    <input id="hostSshPort" type="number" min="1" max="65535" placeholder="22">
     <label id="hostSwitchRow" class="checkbox-row"><input id="hostSwitch" type="checkbox" checked><span data-zh="保存后切换到此远程服务器">Switch to this remote server after saving</span></label>
     <p id="hostStatus" role="status"></p>
     <div class="dialog-actions">

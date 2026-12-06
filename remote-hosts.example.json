@@ -1,16 +1,15 @@
 {
+  "servers": [
+    {
+      "id": "lab-server",
+      "label": "Lab Server",
+      "sshHost": "my-remote-server",
+      "sshPort": 22
+    }
+  ],
   "hosts": {
     "runtime:example-runtime-id": {
-      "sshHost": "my-remote-server",
-      "port": 8765
-    },
-    "ssh:example-ssh-id": {
-      "sshHost": "my-remote-server",
-      "port": 8765
+      "sshHost": "my-remote-server"
     }
-  },
-  "defaults": {
-    "node": "/usr/bin/node",
-    "bridge": "/opt/cstcloud-latex-sync/src/ssh-bridge.mjs"
   }
 }

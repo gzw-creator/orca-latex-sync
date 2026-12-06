@@ -13,8 +13,7 @@
 #workspaceLocation{margin:0;min-width:0}
 .workspace-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 8px}
 #configureHost{width:34px;height:34px;flex:none}
-.host-advanced{margin-top:12px}.host-advanced summary{cursor:pointer;font-size:12px;opacity:.8}#hostStatus:empty{display:none}
-.port-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#hostStatus:empty{display:none}
 .checkbox-row{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;cursor:pointer}
 .checkbox-row input{width:auto;margin:0}
 .server-list{list-style:none;padding:0;margin:8px 0 12px}

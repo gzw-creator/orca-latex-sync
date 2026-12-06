@@ -18,6 +18,7 @@ Setting up and maintaining a local LaTeX compilation toolchain (such as TeX Live
 ## Key Features
 
 - **Multi-Site Support**: Built-in support for CSTCloud LaTeX and Overleaf, plus **custom Overleaf-compatible site URLs** (such as university or self-hosted instances), storing each site's session separately.
+- **Local-Only & Zero-Install Remote SSH**: Install the plugin once on your local computer; remote server folders are accessed directly over SSH with **nothing to install on the remote server** (no Node.js, plugin, or background daemon required).
 - **Zero-CLI Visual Workflow**: No Git cloning or terminal commands required for daily use—sign-in, folder browsing (with direct path editing), project creation, pulling, renaming, deletion confirmation, and remote host setup all live in the panel.
 - **Full LaTeX File Coverage**: Real-time two-way sync for text files (`.tex`, `.bib`, `.cls`, `.sty`, etc.) plus pulling of binary assets (`.pdf`, images, fonts).
 - **Project File Tree & Native Orca Tabs**: Browse subdirectories and files right under the active project and click any file to open it in a new Orca editor tab.
@@ -46,9 +47,9 @@ All settings are managed visually inside the **latex-sync** panel:
 
 - **Language**: Switch between **English** and **Chinese** from the top-right selector.
 - **Target Host (Local / Remote Server)**: Choose from the top **Target host** dropdown:
-  - **Auto (follow workspace)**: Uses your local machine for local workspaces and routes remote workspaces to their configured remote service.
+  - **Auto (follow workspace)**: Uses your local machine for local workspaces and accesses remote workspaces directly over SSH.
   - **This computer**: Always operates on local folders.
-  - **Remote server**: Click the gear icon to open **Remote server connections**. Pick an alias directly from your local `~/.ssh/config` or enter `user@host` and port, click **Test connection**, and save (stored privately on your machine; see [remote-hosts.example.json](remote-hosts.example.json)).
+  - **Remote server**: Click the gear icon to open **Remote server connections**. Pick an alias directly from your local `~/.ssh/config` or enter `user@host` and optional SSH port (nothing needs to be installed on the remote server), click **Test connection**, and save (stored privately on your machine; see [remote-hosts.example.json](remote-hosts.example.json)).
 - **Project Site**: Choose **CSTCloud**, **Overleaf**, or click the globe icon to add any **custom Overleaf-compatible site URL** (sessions are kept isolated per site).
 
 ## Workflow
