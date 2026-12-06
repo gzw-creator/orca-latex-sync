@@ -49,9 +49,6 @@
         <button id="newProject" class="icon-button primary" aria-label="New project" data-aria-zh="新建项目" title="New project" data-title-zh="新建项目">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
-        <button id="linkProject" class="icon-button" aria-label="Link project" data-aria-zh="绑定已有项目" title="Link project" data-title-zh="绑定已有项目">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-        </button>
         <button id="bind" class="icon-button" aria-label="Pull project" data-aria-zh="拉取远程项目" title="Pull project" data-title-zh="拉取远程项目">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
         </button>
@@ -127,16 +124,6 @@
   <p class="hint" data-zh="本地目录必须为空文件夹。拉取全部项目文件（含 .tex/.bib/.cls/.pdf 等）后自动启动双向同步。">The local folder must be empty. Pull downloads project files (.tex, .bib, .cls, .pdf, etc.) and starts two-way sync.</p>
   <p id="pullStatus" role="status"></p>
   <div class="dialog-actions"><button id="confirmPull" class="primary" data-zh="拉取">Pull</button></div>
-</dialog>
-<dialog id="linkDialog" aria-labelledby="linkTitle">
-  <div class="dialog-head"><h3 id="linkTitle" data-zh="绑定已有项目">Link project</h3><button id="cancelLink" data-zh="取消">Cancel</button></div>
-  <label for="linkProjects" data-zh="远端项目">Remote project</label><select id="linkProjects"></select>
-  <label for="linkDirectory" data-zh="本地目录">Local folder</label>
-  <div class="directory-field"><input id="linkDirectory" placeholder="Choose a folder" data-placeholder-zh="选择文件夹" autocomplete="off"><button id="browseLinkDirectory" data-zh="浏览…">Browse…</button></div>
-  <label class="checkbox-row"><input id="linkStartSync" type="checkbox" checked><span data-zh="绑定后立即启动双向同步">Start two-way sync after linking</span></label>
-  <p class="hint" data-zh="直接建立远端项目与本地目录的绑定关系，不覆盖任一侧文件。">Links an existing remote project and local folder without overwriting either side.</p>
-  <p id="linkStatus" role="status"></p>
-  <div class="dialog-actions"><button id="confirmLink" class="primary" data-zh="绑定">Link</button></div>
 </dialog>
 <dialog id="renameDialog" aria-labelledby="renameTitle">
   <div class="dialog-head"><h3 id="renameTitle" data-zh="重命名绑定项目">Rename linked project</h3><button id="cancelRename" data-zh="取消">Cancel</button></div>

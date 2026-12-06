@@ -17,8 +17,8 @@ Setting up and maintaining a local LaTeX compilation toolchain (such as TeX Live
 
 ## Key Features
 
-- **Multi-Site Support**: Works with both CSTCloud LaTeX and Overleaf, storing each site's session separately in a private local state directory.
-- **Zero-CLI Visual Workflow**: No Git cloning or terminal commands required for daily use—sign-in, folder browsing, project creation, linking, pulling, renaming, deletion confirmation, and remote host setup all live in the panel.
+- **Multi-Site Support**: Built-in support for CSTCloud LaTeX and Overleaf, plus **custom Overleaf-compatible site URLs** (such as university or self-hosted instances), storing each site's session separately.
+- **Zero-CLI Visual Workflow**: No Git cloning or terminal commands required for daily use—sign-in, folder browsing (with direct path editing), project creation, pulling, renaming, deletion confirmation, and remote host setup all live in the panel.
 - **Full LaTeX File Coverage**: Real-time two-way sync for text files (`.tex`, `.bib`, `.cls`, `.sty`, etc.) plus pulling of binary assets (`.pdf`, images, fonts).
 - **Project File Tree & Native Orca Tabs**: Browse subdirectories and files right under the active project and click any file to open it in a new Orca editor tab.
 - **Safe & Responsive**: Determinate bottom progress line for all operations, automatic conflict pausing, recoverable local deletion, and synchronized remote/local renaming.
@@ -49,14 +49,13 @@ All settings are managed visually inside the **latex-sync** panel:
   - **Auto (follow workspace)**: Uses your local machine for local workspaces and routes remote workspaces to their configured remote service.
   - **This computer**: Always operates on local folders.
   - **Remote server**: Click the gear icon to open **Remote server connections**. Pick an alias directly from your local `~/.ssh/config` or enter `user@host` and port, click **Test connection**, and save (stored privately on your machine; see [remote-hosts.example.json](remote-hosts.example.json)).
-- **Project Site**: Choose **CSTCloud** or **Overleaf** (sessions are kept isolated per site).
+- **Project Site**: Choose **CSTCloud**, **Overleaf**, or click the globe icon to add any **custom Overleaf-compatible site URL** (sessions are kept isolated per site).
 
 ## Workflow
 
 1. **Sign In**: Select your project site and click **Sign in**. Complete authentication in the official sign-in dialog; once verified, the dialog closes automatically and loads your projects.
-2. **Connect a Project** (three icons on the top right of the project section):
+2. **Start Project Sync** (two icons on the top right of the project section):
    - **New project (`+`)**: Enter a project name and pick an **empty local folder** (with no same-name remote project) to create a starter project and start syncing.
-   - **Link project (`🔗`)**: Link an existing remote project with an existing local folder without overwriting either side.
    - **Pull project (`↓`)**: Pick a remote project and an **empty local folder** to download all project files and start two-way sync.
 3. **Edit Locally & Compile Online**:
    - Click any file in the **Project files** tree under **Current project** to open it in a new Orca editor tab. Saving automatically pushes updates to CSTCloud / Overleaf for fast online compilation.

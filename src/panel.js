@@ -90,7 +90,6 @@ let interactionRevision = 0, statusRequestInFlight = false
 const workspaceAware = Boolean(window.orca.host)
 
 const progressActions = {
-  'project.link': ['Linking project', '正在绑定项目', 'linkDialog', 'linkStatus'],
   'project.bind': ['Pulling project files', '正在拉取项目文件', 'pullDialog', 'pullStatus'],
   'project.uploadPreview': ['Preparing file preview', '正在准备文件预览', 'uploadDialog', 'uploadStatus'],
   'project.upload': ['Transferring project files', '正在传输项目文件', 'uploadDialog', 'uploadStatus'],
@@ -304,7 +303,6 @@ function render(value) {
   $('workspace').hidden = !authenticated
   $('sync').hidden = !authenticated && !value.sync.running
   fillProjects($('projects'), value.projects)
-  fillProjects($('linkProjects'), value.projects)
   $('count').textContent = ` (${value.projects.length})`
   $('empty').hidden = value.projects.length !== 0
   const boundProject = currentBinding ? value.projects.find(project => project.url === boundUrl) : null
@@ -324,7 +322,7 @@ function render(value) {
       : value.sync.running ? tr(`Syncing both ways · ${bindingSite}`, `双向同步中 · ${bindingSite}`) : tr('Sync stopped', '未启动同步')
   $('start').disabled = !authenticated || !currentBinding || value.sync.running
   $('stop').disabled = !value.sync.running
-  $('bind').disabled = $('linkProject').disabled = !authenticated || !value.projects.length
+  $('bind').disabled = !authenticated || !value.projects.length
   $('files').replaceChildren()
   for (const [name, v] of Object.entries(value.sync.files || {})) {
     const item = document.createElement('li')
@@ -526,32 +524,6 @@ $('logout').onclick = () => action(async () => { render(await request('auth.logo
 function currentProjectId() {
   return latestView?.projects.find(project => project.url === latestView.binding.projectUrl)?.id || ''
 }
-$('linkProject').onclick = () => {
-  if (busy) return
-  $('linkProjects').value = currentProjectId()
-  $('linkDirectory').value = latestView?.binding.localDir || ''
-  $('linkStatus').textContent = ''
-  $('linkDialog').showModal()
-}
-$('cancelLink').onclick = () => $('linkDialog').close()
-$('browseLinkDirectory').onclick = () => openDirectoryPicker($('linkDirectory'))
-$('confirmLink').onclick = () => action(async () => {
-  const projectId = $('linkProjects').value
-  const localDir = $('linkDirectory').value
-  if (!projectId || !localDir) {
-    $('linkStatus').textContent = tr('Choose a project and a local folder.', '请选择远端项目和本地目录。')
-    return
-  }
-  $('linkStatus').textContent = tr('Linking project…', '正在绑定项目…')
-  $('confirmLink').disabled = true
-  try {
-    render(await request('project.link', { projectId, localDir, startSync: $('linkStartSync').checked }))
-    $('linkDialog').close()
-    $('uploadResult').textContent = tr('Project linked.', '项目已绑定。')
-    $('uploadResult').hidden = false
-  } catch (e) { $('linkStatus').textContent = e.message }
-  finally { $('confirmLink').disabled = false }
-})
 $('bind').onclick = () => {
   if (busy) return
   $('projects').value = currentProjectId()
@@ -1250,7 +1222,6 @@ function resetWorkspace() {
   clearLogin()
   $('directoryDialog').close()
   $('pullDialog').close()
-  $('linkDialog').close()
   $('uploadDialog').close()
   $('renameDialog').close()
   $('historyDialog').close()

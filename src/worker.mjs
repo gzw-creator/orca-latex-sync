@@ -464,30 +464,6 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
       }
       return { directory: folder }
     },
-    'project.link': async input => {
-      const project = projects.find(p => p.id === input?.projectId)
-      if (account.phase !== 'authenticated' || !project) throw new SyncError('link_input', '请先登录并选择项目。')
-      if (typeof input.localDir !== 'string' || !path.isAbsolute(input.localDir) || input.localDir.length > 4096) {
-        throw new SyncError('link_input', '请填写本地目录的绝对路径。')
-      }
-      const localDir = path.resolve(input.localDir)
-      const info = await lstat(localDir).catch(() => null)
-      if (!info?.isDirectory() || info.isSymbolicLink()) throw new SyncError('link_input', '请选择一个有效的本地文件夹。')
-      return runOperation('switch', 'switching', async ({ update, range }) => {
-        const startSync = input?.startSync === true
-        update({ phase: 'switching', percent: 20 })
-        await setSettings({ enabled: false })
-        await stop()
-        await setSettings({ projectUrl: project.url, localDir, enabled: startSync })
-        if (startSync) {
-          update({ phase: 'starting_sync', percent: 45 })
-          await start(undefined, range(45, 95, 'starting_sync'))
-        }
-        await saveBinding(project, localDir)
-        update({ phase: 'switching', percent: 100 })
-        return snapshot()
-      })
-    },
     'project.bind': async input => {
       const project = projects.find(p => p.id === input?.projectId)
       if (account.phase !== 'authenticated' || !project) throw Error('请先登录并选择项目。')
@@ -965,7 +941,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
     }
     catch (error) {
       const safeMessages = ['请填写本地目录的绝对路径。', '请先登录并选择项目。', '请先登录再浏览目录。', '无法读取此目录，请检查访问权限或选择其他目录。', '请输入有效的文件夹名称。', '同名文件或文件夹已存在。', '无法新建文件夹，请检查目录权限。', '登录窗口已关闭。', '登录窗口已关闭，请重新登录。']
-      const explicitError = error instanceof SyncError && /^(upload_|rename_|delete_|history_|file_|pull_|link_|site_)/.test(error.code)
+      const explicitError = error instanceof SyncError && /^(upload_|rename_|delete_|history_|file_|pull_|site_)/.test(error.code)
       return { ok: false, error: safeMessages.includes(error.message) || explicitError ? error.message : '操作未完成，请检查网络、登录状态或目录权限后重试。' }
     }
     }

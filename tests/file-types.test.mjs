@@ -129,12 +129,6 @@ test('pull and upload cover tex, bib, cls and pdf files with unified progress co
       const createRejected = await handlers.get('project.uploadPreview')({ localDir: dir, name: 'Fresh', allowEmpty: true })
       assert.equal(createRejected.ok, false)
       assert.match(createRejected.error, /不是空文件夹/)
-
-      // Link works for existing non-empty local + remote without overwriting
-      const linked = await handlers.get('project.link')({ projectId: id, localDir: dir, startSync: false })
-      assert.equal(linked.ok, true)
-      assert.equal(settings.projectUrl, projectRow.url)
-      assert.equal(settings.localDir, dir)
     } finally { await controller.dispose() }
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
