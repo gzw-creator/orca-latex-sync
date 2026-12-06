@@ -1,0 +1,121 @@
+:root{font-family:system-ui,sans-serif;color:var(--orca-foreground,#ddd);background:var(--orca-background,#191b21);font-size:13px}*{box-sizing:border-box}body{margin:0}main{padding:18px;max-width:700px;margin:auto}h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:0}p,li{line-height:1.6}button{padding:7px 11px;border:1px solid #8885;border-radius:6px;color:inherit;background:#8882;cursor:pointer;font:inherit}button:disabled{opacity:.4;cursor:default}#login{background:var(--orca-primary,#557fd9);color:white;border-color:transparent}.actions{display:flex;gap:7px;flex-wrap:wrap}section{margin-top:22px;padding-top:16px;border-top:1px solid #8883}label{display:block;margin:12px 0 6px}input,select{width:100%;padding:9px;border:1px solid #8885;background:var(--orca-background,#191b21);color:inherit;border-radius:6px;font:inherit}.hint{opacity:.7;font-size:12px}#error{color:#e9aa83}li{font-size:12px;overflow-wrap:anywhere}dialog{width:min(520px,calc(100vw - 20px));max-height:92vh;overflow:auto;border:1px solid #8886;border-radius:10px;padding:14px;background:var(--orca-background,#191b21);color:inherit}dialog::backdrop{background:#0009}.dialog-head{display:flex;justify-content:space-between;align-items:center}.origin{font-size:12px;color:#82c7a4;overflow-wrap:anywhere}#loginScreen{width:100%;display:block;background:#fff;border:1px solid #8885}#loginKeyboard{position:fixed;width:1px;height:1px;opacity:0;left:0;top:0;pointer-events:none}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--orca-primary,#557fd9);outline-offset:2px}[hidden]{display:none!important}
+
+.directory-field{display:flex;gap:7px}.directory-field input{min-width:0}.directory-field button{white-space:nowrap}.directory-path{overflow-wrap:anywhere}#directoryEntries{list-style:none;padding:0;max-height:45vh;overflow:auto}#directoryEntries button{width:100%;text-align:left;margin-bottom:4px;overflow-wrap:anywhere}
+#language{width:auto;padding:5px 8px}
+
+.panel-header,.project-header,.project-heading,.header-actions,.project-actions,.dialog-actions{display:flex;align-items:center;gap:8px}
+.panel-header,.project-header,.dialog-actions{justify-content:space-between}
+.panel-header h2{margin:0}
+.header-actions{flex-wrap:wrap;justify-content:flex-end}
+.compact,#language{font-size:12px;padding:5px 8px}
+#reloadPanel{width:28px;height:28px;border-color:transparent;background:transparent}#reloadPanel:hover{background:#8883}#reloadPanel.spinning svg{animation:panel-spin .6s linear infinite}@keyframes panel-spin{to{transform:rotate(360deg)}}
+#logout{background:transparent}
+#workspaceLocation{margin:0;min-width:0}
+.workspace-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 8px}
+#configureHost{width:34px;height:34px;flex:none}
+.host-advanced{margin-top:12px}.host-advanced summary{cursor:pointer;font-size:12px;opacity:.8}#hostStatus:empty{display:none}
+.port-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.checkbox-row{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;cursor:pointer}
+.checkbox-row input{width:auto;margin:0}
+.server-list{list-style:none;padding:0;margin:8px 0 12px}
+.server-list:empty{display:none}
+.server-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid #8884;border-radius:6px;margin-bottom:6px}
+.server-list .server-info{min-width:0;display:grid;gap:2px}
+.server-list .server-actions{display:flex;gap:6px;flex:none}
+#workspace,#sync{margin-top:18px}
+.project-heading{min-width:0}
+.project-heading h3{white-space:nowrap}
+.project-actions{gap:6px}
+.icon-button{display:inline-grid;place-items:center;width:34px;height:34px;padding:0}
+.icon-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#refresh{width:29px;height:29px;border-color:transparent;background:transparent}
+.icon-button:hover:not(:disabled),#refresh:hover:not(:disabled){background:#8883}
+.primary,.primary:hover:not(:disabled){background:var(--orca-primary,#557fd9);color:var(--orca-primary-foreground,#fff);border-color:transparent}
+.binding-name{margin:12px 0 2px;font-weight:600}
+#bindingPath{margin:0;overflow-wrap:anywhere}
+#uploadResult{margin:10px 0 0}
+.dialog-actions{justify-content:flex-end;margin-top:12px}
+.folder-form{margin-top:12px}
+#uploadFiles{max-height:30vh;overflow:auto;padding-left:22px}
+
+#uploadFiles:empty,#uploadStatus:empty,#pullStatus:empty,#directoryStatus:empty{display:none}
+
+.binding-heading{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}.binding-prefix{font-size:12px;opacity:.75}.binding-heading .binding-name{margin:0}.binding-heading .icon-button{width:28px;height:28px;border-color:transparent;background:transparent}.binding-heading .icon-button:hover{background:#8883}.danger-icon:hover{color:#e98383;background:#e9838322!important}#renameFrom,#renameTo{margin:6px 0}#renameFrom{opacity:.65}#renameStatus:empty{display:none}
+
+.project-tree-box{margin-top:10px;border:1px solid #8883;border-radius:8px;padding:8px 10px;background:#8881}
+.project-tree-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.project-tree-head .icon-button{width:24px;height:24px;border-color:transparent;background:transparent}
+.project-tree-head .icon-button svg{width:14px;height:14px}
+.project-tree{max-height:240px;overflow:auto;font-size:12px}
+.tree-dir{margin:2px 0}
+.tree-dir>summary{cursor:pointer;padding:3px 4px;border-radius:4px;list-style:none;display:flex;align-items:center;gap:6px;user-select:none}
+.tree-dir>summary::-webkit-details-marker{display:none}
+.tree-dir>summary:hover{background:#8882}
+.tree-dir>summary::before{content:"▸";font-size:10px;opacity:.7;transition:transform .12s}
+.tree-dir[open]>summary::before{transform:rotate(90deg)}
+.tree-children{padding-left:14px}
+.tree-file{width:100%;display:flex;align-items:center;gap:6px;text-align:left;padding:4px 6px;border:none;border-radius:4px;background:transparent;color:inherit;font-size:12px;cursor:pointer}
+.tree-file:hover{background:#8883}
+.tree-file svg,.tree-dir>summary svg{width:13px;height:13px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
+.tree-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree-empty{margin:4px 0;opacity:.65;font-size:12px}
+
+#history{width:29px;height:29px;border-color:transparent;background:transparent}#history:hover:not(:disabled){background:#8883}#historyEntries{list-style:none;padding:0;max-height:50vh;overflow:auto}#historyEntries:empty,#historyStatus:empty{display:none}#historyEntries li+li{margin-top:6px}#historyEntries button{width:100%;display:grid;gap:3px;text-align:left}#historyEntries strong{overflow-wrap:anywhere}#historyEntries button:not(:disabled):hover{background:#8883}
+
+#operationProgress {
+  position: fixed;
+  inset: auto 0 0;
+  height: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--orca-primary,#557fd9) 24%, transparent);
+  pointer-events: none;
+  z-index: 20;
+}
+dialog #operationProgress {
+  position: sticky;
+  inset: auto;
+  bottom: -14px;
+  margin: 12px -14px -14px;
+  border-radius: 0 0 9px 9px;
+}
+#operationProgress span {
+  position: relative;
+  display: block;
+  width: 34%;
+  height: 100%;
+  border-radius: 0 3px 3px 0;
+  background: var(--orca-primary,#557fd9);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--orca-primary,#557fd9) 65%, transparent);
+  animation: operation-progress 1.1s ease-in-out infinite;
+  overflow: hidden;
+}
+#operationProgress[data-mode="determinate"] span {
+  width: var(--progress, 0%);
+  animation: none;
+  transition: width 180ms cubic-bezier(.22, 1, .36, 1);
+}
+#operationProgress[data-mode="determinate"] span::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, #fff6, transparent);
+  animation: operation-shimmer 1.2s ease-in-out infinite;
+}
+#operationProgress[data-mode="complete"] span {
+  width: 100%;
+  animation: none;
+  transition: width 160ms ease-out;
+}
+@keyframes operation-shimmer {
+  from {transform: translateX(-100%)}
+  to {transform: translateX(100%)}
+}
+@keyframes operation-progress {
+  from {transform: translateX(-35%)}
+  to {transform: translateX(300%)}
+}
+@media (prefers-reduced-motion: reduce) {
+  #operationProgress span {width:100%;animation:none;transition:none}
+  #operationProgress[data-mode="determinate"] span {width: var(--progress, 0%)}
+  #operationProgress[data-mode="determinate"] span::after {animation:none;display:none}
+}

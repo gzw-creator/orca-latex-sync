@@ -1,0 +1,21 @@
+{
+  "name": "cstcloud-latex-sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Sync local TeX saves to a CSTCloud LaTeX project",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "web": "node src/web-server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "node --check src/login-flow.mjs && node --check src/projects.mjs && node --check src/project-upload.mjs && node --check src/panel.js && node --check src/remote.mjs && node --check src/sync.mjs && node --check src/binding-history.mjs && node --check src/deletion-sync.mjs && node --check src/ot.mjs && node --check src/session.mjs && node --check src/ssh-bridge.mjs && node --check src/workspace-routing.mjs && node --check src/web-server.mjs && node --check src/worker.mjs",
+    "browser:install": "playwright install chromium"
+  },
+  "dependencies": {
+    "chokidar": "4.0.3",
+    "fflate": "0.8.2",
+    "playwright": "1.58.2"
+  }
+}

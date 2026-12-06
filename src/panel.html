@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>latex-sync</title><link rel="stylesheet" href="panel.css"></head>
+<body><main>
+  <header class="panel-header">
+    <h2>latex-sync</h2>
+    <div class="header-actions">
+      <button id="reloadPanel" class="icon-button" aria-label="Reload panel" data-aria-zh="重载面板" title="Reload panel" data-title-zh="重载面板">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>
+      </button>
+      <select id="language" aria-label="Language"><option value="en" data-zh="英语">English</option><option value="zh" data-zh="中文">Chinese</option></select>
+      <button id="logout" class="compact" hidden data-zh="退出登录">Sign out</button>
+    </div>
+  </header>
+  <div id="workspaceBar" class="workspace-bar" hidden>
+    <p id="workspaceLocation" class="hint"></p>
+  </div>
+  <div id="hostSelectorRow" hidden>
+    <label for="hostTarget" data-zh="同步主机">Target host</label>
+    <div class="directory-field">
+      <select id="hostTarget" aria-label="Target host" data-aria-zh="同步主机"></select>
+      <button id="configureHost" class="icon-button" aria-label="Configure remote host" data-aria-zh="配置远程主机" title="Configure remote host" data-title-zh="配置远程主机">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+  </div>
+  <label for="site" data-zh="项目站点">Project site</label>
+  <select id="site" disabled><option value="https://latex.cstcloud.cn" data-zh="中国科技云">CSTCloud</option><option value="https://www.overleaf.com">Overleaf</option></select>
+  <p id="account" role="status" data-zh="正在检查登录…">Checking sign-in…</p>
+  <button id="configureHostAction" class="primary" hidden data-zh="配置远程主机">Configure remote host</button>
+  <button id="login" data-zh="中国科技云通行证登录">Sign in to CSTCloud</button>
+  <p id="error" role="alert" hidden></p>
+  <section id="workspace" hidden>
+    <div class="project-header">
+      <div class="project-heading">
+        <h3><span data-zh="项目">Projects</span><span id="count"></span></h3>
+        <button id="refresh" class="icon-button" aria-label="Refresh projects" data-aria-zh="刷新项目" title="Refresh projects" data-title-zh="刷新项目" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5.3"/></svg>
+        </button>
+        <button id="history" class="icon-button" aria-label="Binding history" data-aria-zh="绑定历史" title="Binding history" data-title-zh="绑定历史">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>
+        </button>
+      </div>
+      <div class="project-actions">
+        <button id="newProject" class="icon-button primary" aria-label="New project" data-aria-zh="新建项目" title="New project" data-title-zh="新建项目">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button id="linkProject" class="icon-button" aria-label="Link project" data-aria-zh="绑定已有项目" title="Link project" data-title-zh="绑定已有项目">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        </button>
+        <button id="bind" class="icon-button" aria-label="Pull project" data-aria-zh="拉取远程项目" title="Pull project" data-title-zh="拉取远程项目">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg>
+        </button>
+      </div>
+    </div>
+    <p id="empty" hidden data-zh="账号中还没有项目。">No projects yet.</p>
+    <div class="binding-heading">
+      <span id="bindingPrefix" class="binding-prefix" hidden data-zh="当前项目：">Current project: </span>
+      <p id="bindingName" class="binding-name" hidden></p>
+      <button id="renameProject" class="icon-button" hidden aria-label="Rename linked project" data-aria-zh="重命名绑定项目" title="Rename linked project" data-title-zh="重命名绑定项目">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l4 4M4 20l4-.8L20 7a2.8 2.8 0 0 0-4-4L4 15l-1 5z"/></svg>
+      </button>
+      <button id="deleteProject" class="icon-button danger-icon" hidden aria-label="Delete linked folder" data-aria-zh="删除绑定目录" title="Delete linked folder" data-title-zh="删除绑定目录">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>
+      </button>
+    </div>
+    <p id="bindingPath" class="hint directory-path" hidden></p>
+    <div id="projectTreeBox" class="project-tree-box" hidden>
+      <div class="project-tree-head">
+        <span class="hint" data-zh="项目文件">Project files</span>
+        <button id="refreshFiles" class="icon-button" aria-label="Refresh files" data-aria-zh="刷新文件列表" title="Refresh files" data-title-zh="刷新文件列表">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5.3"/></svg>
+        </button>
+      </div>
+      <div id="projectTree" class="project-tree"></div>
+    </div>
+  </section>
+  <p id="uploadResult" role="status" hidden></p>
+  <section id="sync" hidden><p id="message" data-zh="未启动同步">Sync stopped</p><div class="actions"><button id="start" disabled data-zh="启动同步">Start Sync</button><button id="stop" disabled data-zh="停止同步">Stop Sync</button></div><ul id="files"></ul></section>
+</main>
+<dialog id="loginDialog" aria-labelledby="loginTitle">
+  <div class="dialog-head"><h3 id="loginTitle" data-zh="站点登录">Sign in</h3><button id="cancelLogin" aria-label="Close sign-in" data-aria-zh="关闭登录窗口" data-zh="关闭">Close</button></div>
+  <p id="loginOrigin" class="origin"></p><p class="hint" data-zh="点击官网输入框后直接键入或粘贴。认证完成后，此窗口会自动关闭。">Click a field on the sign-in page, then type or paste. This dialog closes after sign-in.</p>
+  <img id="loginScreen" alt="Official sign-in page" data-alt-zh="站点官方登录页面" draggable="false" hidden>
+  <textarea id="loginKeyboard" aria-label="Sign-in keyboard input" data-aria-zh="官网键盘输入" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+  <p id="loginHint" role="status" data-zh="正在连接中国科技云…">Connecting…</p>
+</dialog>
+<dialog id="directoryDialog" aria-labelledby="directoryTitle">
+  <div class="dialog-head"><h3 id="directoryTitle" data-zh="选择本地目录">Choose a folder</h3><button id="closeDirectory" data-zh="取消">Cancel</button></div>
+  <p id="directoryPath" class="directory-path"></p>
+  <div id="directoryPlaces" class="actions"></div>
+  <p id="directoryStatus" role="status"></p>
+  <ul id="directoryEntries"></ul>
+  <form id="newFolderForm" class="directory-field folder-form" hidden>
+    <input id="newFolderName" aria-label="Folder name" data-aria-zh="文件夹名称" placeholder="Folder name" data-placeholder-zh="文件夹名称" maxlength="255" required autocomplete="off">
+    <button data-zh="创建">Create</button>
+  </form>
+  <div class="dialog-actions">
+    <button id="newFolder" disabled data-zh="新建文件夹">New folder</button>
+    <button id="chooseDirectory" class="primary" disabled data-zh="选择此目录">Choose this folder</button>
+  </div>
+</dialog>
+<dialog id="uploadDialog" aria-labelledby="uploadTitle">
+  <div class="dialog-head"><h3 id="uploadTitle" data-zh="新建项目">New project</h3><button id="closeUpload" data-zh="取消">Cancel</button></div>
+  <label id="uploadNameLabel" for="uploadName" data-zh="远端项目名称">New project name</label><input id="uploadName" maxlength="100" autocomplete="off">
+  <label for="uploadDirectory" data-zh="本地空目录">Empty local folder</label>
+  <div class="directory-field"><input id="uploadDirectory" placeholder="Choose an empty folder" data-placeholder-zh="选择空文件夹" autocomplete="off"><button id="browseUpload" data-zh="浏览…">Browse…</button></div>
+  <p class="hint" data-zh="本地目录必须为空文件夹，且远端不存在同名项目。">The local folder must be empty and no remote project may share the same name.</p>
+  <p id="uploadPath" class="directory-path" hidden></p>
+  <p id="uploadStatus" role="status"></p>
+  <ul id="uploadFiles"></ul>
+  <div class="dialog-actions"><button id="editUpload" hidden data-zh="返回">Back</button><button id="confirmUpload" class="primary">Review</button></div>
+</dialog>
+<dialog id="pullDialog" aria-labelledby="pullTitle">
+  <div class="dialog-head"><h3 id="pullTitle" data-zh="拉取远程项目">Pull project</h3><button id="cancelPull" data-zh="取消">Cancel</button></div>
+  <label for="projects" data-zh="远端项目">Remote project</label><select id="projects"></select>
+  <label for="directory" data-zh="本地目录">Local folder</label>
+  <div class="directory-field"><input id="directory" placeholder="Choose a folder" data-placeholder-zh="选择文件夹" autocomplete="off"><button id="browseDirectory" data-zh="浏览…">Browse…</button></div>
+  <p class="hint" data-zh="本地目录必须为空文件夹。拉取全部项目文件（含 .tex/.bib/.cls/.pdf 等）后自动启动双向同步。">The local folder must be empty. Pull downloads project files (.tex, .bib, .cls, .pdf, etc.) and starts two-way sync.</p>
+  <p id="pullStatus" role="status"></p>
+  <div class="dialog-actions"><button id="confirmPull" class="primary" data-zh="拉取">Pull</button></div>
+</dialog>
+<dialog id="linkDialog" aria-labelledby="linkTitle">
+  <div class="dialog-head"><h3 id="linkTitle" data-zh="绑定已有项目">Link project</h3><button id="cancelLink" data-zh="取消">Cancel</button></div>
+  <label for="linkProjects" data-zh="远端项目">Remote project</label><select id="linkProjects"></select>
+  <label for="linkDirectory" data-zh="本地目录">Local folder</label>
+  <div class="directory-field"><input id="linkDirectory" placeholder="Choose a folder" data-placeholder-zh="选择文件夹" autocomplete="off"><button id="browseLinkDirectory" data-zh="浏览…">Browse…</button></div>
+  <label class="checkbox-row"><input id="linkStartSync" type="checkbox" checked><span data-zh="绑定后立即启动双向同步">Start two-way sync after linking</span></label>
+  <p class="hint" data-zh="直接建立远端项目与本地目录的绑定关系，不覆盖任一侧文件。">Links an existing remote project and local folder without overwriting either side.</p>
+  <p id="linkStatus" role="status"></p>
+  <div class="dialog-actions"><button id="confirmLink" class="primary" data-zh="绑定">Link</button></div>
+</dialog>
+<dialog id="renameDialog" aria-labelledby="renameTitle">
+  <div class="dialog-head"><h3 id="renameTitle" data-zh="重命名绑定项目">Rename linked project</h3><button id="cancelRename" data-zh="取消">Cancel</button></div>
+  <form id="renameForm">
+    <label for="renameName" data-zh="新名称">New name</label>
+    <input id="renameName" maxlength="100" required autocomplete="off">
+    <p class="hint" data-zh="同一个名称会应用到远端项目和绑定的本地文件夹。">The remote project and linked local folder will use the same name.</p>
+    <p id="renameFrom" class="directory-path"></p>
+    <p id="renameTo" class="directory-path"></p>
+    <p id="renameStatus" role="status"></p>
+    <div class="dialog-actions"><button id="confirmRename" class="primary" data-zh="重命名">Rename</button></div>
+  </form>
+</dialog>
+<dialog id="deletionDialog" aria-labelledby="deletionTitle">
+  <div class="dialog-head"><h3 id="deletionTitle" data-zh="发现删除">Deletion detected</h3></div>
+  <p id="deletionTarget" class="directory-path"></p>
+  <p id="deletionQuestion"></p>
+  <p id="deletionStatus" role="status"></p>
+  <div class="dialog-actions">
+    <button id="keepDeletion" data-zh="保留另一端">Keep other copy</button>
+    <button id="confirmDeletion">Remove other copy</button>
+  </div>
+</dialog>
+<dialog id="historyDialog" aria-labelledby="historyTitle">
+  <div class="dialog-head"><h3 id="historyTitle" data-zh="绑定历史">Binding history</h3><button id="closeHistory" data-zh="关闭">Close</button></div>
+  <p class="hint" data-zh="选择此前的绑定。切换后保留当前的同步开关状态。">Choose a previous binding. Your current sync setting is kept.</p>
+  <p id="historyStatus" role="status"></p>
+  <ul id="historyEntries"></ul>
+</dialog>
+<dialog id="hostDialog" aria-labelledby="hostTitle">
+  <div class="dialog-head"><h3 id="hostTitle" data-zh="远程服务器连接">Remote server connections</h3><button id="cancelHost" data-zh="关闭">Close</button></div>
+  <p class="hint" data-zh="配置远程服务器连接，可在面板顶部随时在本机与远程服务器之间切换。配置仅保存在本机状态目录。">Configure remote servers to sync remote folders with online projects. Saved locally on this computer.</p>
+  <ul id="savedServers" class="server-list"></ul>
+  <form id="hostForm">
+    <p id="hostIdValue" class="directory-path hint" hidden></p>
+    <div id="sshPresetRow" hidden>
+      <label for="sshPreset" data-zh="从本机 ~/.ssh/config 快速选择">Pick from local ~/.ssh/config</label>
+      <select id="sshPreset"></select>
+    </div>
+    <label for="hostLabel" data-zh="显示名称（可选）">Display name (optional)</label>
+    <input id="hostLabel" placeholder="e.g. Lab Server" data-placeholder-zh="例如 实验室服务器" maxlength="60" autocomplete="off">
+    <label for="hostSshName" data-zh="SSH 主机别名或 user@host">SSH host alias or user@host</label>
+    <input id="hostSshName" placeholder="e.g. my-server or alice@192.168.1.10" data-placeholder-zh="例如 my-server 或 alice@192.168.1.10" maxlength="128" required autocomplete="off">
+    <div class="port-grid">
+      <div>
+        <label for="hostSshPort" data-zh="SSH 端口（可选）">SSH port (optional)</label>
+        <input id="hostSshPort" type="number" min="1" max="65535" placeholder="22">
+      </div>
+      <div>
+        <label for="hostPort" data-zh="latex-sync 服务端口">latex-sync service port</label>
+        <input id="hostPort" type="number" min="1024" max="65535" value="8765" required>
+      </div>
+    </div>
+    <details class="host-advanced">
+      <summary data-zh="高级路径（可选）">Advanced paths (optional)</summary>
+      <label for="hostNode" data-zh="远端 Node 路径">Remote Node path</label>
+      <input id="hostNode" placeholder="/usr/bin/node" maxlength="512" autocomplete="off">
+      <label for="hostBridge" data-zh="远端桥接脚本路径">Remote bridge script</label>
+      <input id="hostBridge" placeholder="/opt/cstcloud-latex-sync/src/ssh-bridge.mjs" maxlength="512" autocomplete="off">
+    </details>
+    <label id="hostSwitchRow" class="checkbox-row"><input id="hostSwitch" type="checkbox" checked><span data-zh="保存后切换到此远程服务器">Switch to this remote server after saving</span></label>
+    <p id="hostStatus" role="status"></p>
+    <div class="dialog-actions">
+      <button id="testHost" type="button" data-zh="测试连接">Test connection</button>
+      <button id="saveHost" class="primary" data-zh="保存">Save</button>
+    </div>
+  </form>
+</dialog>
+<div id="operationProgress" role="progressbar" hidden><span aria-hidden="true"></span></div>
+<script src="panel.js"></script></body></html>

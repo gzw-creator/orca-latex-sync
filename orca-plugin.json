@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 2,
+  "id": "cstcloud-latex-sync",
+  "name": "latex-sync",
+  "version": "0.1.0",
+  "description": "Sync LaTeX projects with CSTCloud or Overleaf.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "contributes": {
+    "settings": [
+      { "key": "site", "title": "Project site", "type": "string", "default": "https://latex.cstcloud.cn" },
+      { "key": "localDir", "title": "Local folder", "type": "string", "default": "" },
+      { "key": "projectUrl", "title": "Remote project URL", "type": "string", "default": "" },
+      { "key": "sessionFile", "title": "Session file path", "type": "string", "default": "" },
+      { "key": "overleafSessionFile", "title": "Overleaf session file path", "type": "string", "default": "" },
+      { "key": "enabled", "title": "Enable two-way sync", "type": "boolean", "default": false }
+    ],
+    "panels": [
+      {
+        "id": "cstcloud-latex-sync",
+        "title": "latex-sync",
+        "icon": "cloud",
+        "entry": "src/panel.html"
+      }
+    ]
+  },
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "workspace:read" }, { "kind": "workspace:write" }]
+}

@@ -1,0 +1,119 @@
+import { randomUUID } from 'node:crypto'
+import { chromium as realChromium } from 'playwright'
+import { SITE, OVERLEAF, authenticated, launchBrowser, savePrivate } from './session.mjs'
+
+const HOSTS = new Set(['latex.cstcloud.cn', 'aai.cstcloud.net', 'passport.escience.cn'])
+const VIEWPORT = { width: 480, height: 720 }
+const KEYS = new Set(['Enter', 'Tab', 'Shift+Tab', 'Backspace', 'Delete', 'Escape', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Control+A'])
+
+export function safeLoginURL(value, site = SITE) {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password
+      && (site === OVERLEAF ? url.origin === OVERLEAF : HOSTS.has(url.hostname))
+  } catch { return false }
+}
+
+export function siteStorage(state, site = SITE) {
+  const host = new URL(site).hostname
+  return {
+    cookies: state.cookies.filter(cookie => { const domain = cookie.domain.replace(/^\./, ''); return host === domain || host.endsWith('.' + domain) }),
+    origins: state.origins.filter(origin => origin.origin === site)
+  }
+}
+
+/** A temporary login-only browser. No password fields, cookies or tokens are returned to UI. */
+export class LoginFlow {
+  constructor({ sessionFile, site = SITE, chromium = realChromium, verify = authenticated, save = savePrivate }) {
+    this.sessionFile = sessionFile
+    this.site = site
+    this.chromium = chromium
+    this.verify = verify
+    this.save = save
+    this.browser = null
+    this.context = null
+    this.page = null
+    this.id = null
+    this.lastCheck = 0
+    this.phase = 'idle'
+    this.probe = null
+  }
+  async begin() {
+    if (this.context) return this.poll(this.id)
+    this.id = randomUUID()
+    this.phase = 'waiting'
+    try {
+      this.browser = await launchBrowser({ headless: true }, this.chromium)
+      this.context = await this.browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2 })
+      await this.context.route('**/*', route => {
+        const req = route.request()
+        return req.isNavigationRequest() && !req.frame().parentFrame() && !safeLoginURL(req.url(), this.site) ? route.abort('blockedbyclient') : route.continue()
+      })
+      this.context.on('page', page => { this.page = page })
+      this.page = await this.context.newPage()
+      await this.page.goto(this.site + (this.site === OVERLEAF ? '/login' : '/oidc/login'), { waitUntil: 'domcontentloaded', timeout: 30000 })
+      return await this.poll(this.id)
+    } catch {
+      await this.close()
+      throw Error('无法打开登录窗口，请确认 Chromium 已安装且网络可访问所选站点。')
+    }
+  }
+  valid(id) { if (id !== this.id || !this.context) throw Error('登录窗口已过期，请重新打开。') }
+  async poll(id) {
+    this.valid(id)
+    if (!this.page || this.page.isClosed()) this.page = this.context.pages().filter(page => !page.isClosed()).at(-1)
+    if (!this.page || !safeLoginURL(this.page.url(), this.site)) throw Error('当前页面不在已确认的官方认证域名内，已停止输入。')
+    const url = new URL(this.page.url())
+    // Do not probe the target site while the user is on a third-party SSO domain
+    // or starting OIDC login, otherwise background /project requests can overwrite
+    // the server-side OIDC authorization state cookie.
+    const isCallbackOrApp = url.origin === this.site && (/^\/oidc\/callback(?:\/|$)/.test(url.pathname) || /^\/project(?:\/|$)/.test(url.pathname))
+    const canProbe = url.origin === this.site && !/^\/oidc\/login(?:\/|$)/.test(url.pathname)
+    if (canProbe && !this.probe && (isCallbackOrApp || Date.now() - this.lastCheck > 1500)) {
+      this.lastCheck = Date.now()
+      this.probe = this.verify(this.context, this.site).catch(() => false)
+    }
+    if (this.probe) {
+      const pending = Symbol('pending')
+      let timer
+      const waitMs = isCallbackOrApp ? 1500 : 40
+      const verified = await Promise.race([this.probe, new Promise(resolve => { timer = setTimeout(() => resolve(pending), waitMs) })])
+      clearTimeout(timer)
+      if (verified !== pending) this.probe = null
+      if (verified === true) {
+        try { await this.save(this.sessionFile, siteStorage(await this.context.storageState(), this.site)) }
+        catch { await this.close(); throw Error('登录已完成，但无法安全保存会话，请检查本地文件权限。') }
+        const flowId = this.id
+        await this.close()
+        this.phase = 'authenticated'
+        return { phase: 'authenticated', flowId }
+      }
+      if (isCallbackOrApp && verified === pending) {
+        return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
+      }
+    }
+    let image
+    try { image = await this.page.screenshot({ type: 'jpeg', quality: 92, timeout: 2000 }) }
+    catch { throw Error('登录页面正在跳转，请稍后重试。') }
+    return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT, image: 'data:image/jpeg;base64,' + image.toString('base64') }
+  }
+  async input({ flowId, kind, x, y, text, key, deltaY } = {}) {
+    this.valid(flowId)
+    if (!this.page || !safeLoginURL(this.page.url(), this.site)) throw Error('已停止向未知域名发送输入。')
+    const url = new URL(this.page.url())
+    if (url.origin === this.site && /^\/project(?:\/|$)/.test(url.pathname)) return { accepted: false }
+    if (kind === 'click' && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x < VIEWPORT.width && y < VIEWPORT.height) await this.page.mouse.click(x, y)
+    else if (kind === 'text' && typeof text === 'string' && text.length <= 2048) await this.page.keyboard.insertText(text)
+    else if (kind === 'key' && KEYS.has(key)) await this.page.keyboard.press(key)
+    else if (kind === 'scroll' && Number.isFinite(deltaY)) await this.page.mouse.wheel(0, Math.max(-800, Math.min(800, deltaY)))
+    else throw Error('不支持的登录窗口操作。')
+    return { accepted: true }
+  }
+  async close() {
+    const browser = this.browser
+    this.probe = null
+    this.browser = this.context = this.page = null
+    if (browser) await browser.close().catch(() => {})
+    if (this.phase !== 'authenticated') this.phase = 'idle'
+  }
+}

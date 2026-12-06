@@ -1,0 +1,16 @@
+{
+  "hosts": {
+    "runtime:example-runtime-id": {
+      "sshHost": "my-remote-server",
+      "port": 8765
+    },
+    "ssh:example-ssh-id": {
+      "sshHost": "my-remote-server",
+      "port": 8765
+    }
+  },
+  "defaults": {
+    "node": "/usr/bin/node",
+    "bridge": "/opt/cstcloud-latex-sync/src/ssh-bridge.mjs"
+  }
+}
