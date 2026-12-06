@@ -106,7 +106,9 @@ async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspaceId) 
   // If the bound folder is not yet registered as an Orca workspace, register it automatically as a folder workspace and open immediately.
   if (boundRoot && path.isAbsolute(boundRoot)) {
     try {
+      const { ELECTRON_RUN_AS_NODE: _ignored, ...cleanEnv } = process.env
       await execFileAsync('orca', ['repo', 'add', '--path', path.resolve(boundRoot), '--kind', 'folder', '--json'], {
+        env: cleanEnv,
         timeout: 15000,
         windowsHide: true
       })

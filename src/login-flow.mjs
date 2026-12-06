@@ -102,18 +102,31 @@ export class LoginFlow {
         return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
       }
     }
-    if (isCallbackOrApp) {
-      return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
+    const isTransient = async () => {
+      try {
+        const current = new URL(this.page.url())
+        if (current.origin === this.site && (/^\/(?:oidc|oauth)\/callback(?:\/|$)/i.test(current.pathname) || /^\/project(?:\/|$)/i.test(current.pathname))) {
+          return true
+        }
+        if (typeof this.page.evaluate === 'function') {
+          return await this.page.evaluate(() =>
+            document.contentType === 'application/json' ||
+            (document.body?.innerText || '').includes('Invalid authorization request state')
+          ).catch(() => false)
+        }
+      } catch {}
+      return false
     }
-    const isJsonDoc = typeof this.page.evaluate === 'function'
-      ? await this.page.evaluate(() => document.contentType === 'application/json').catch(() => false)
-      : false
-    if (isJsonDoc) {
+    if (isCallbackOrApp || await isTransient()) {
       return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT }
     }
     let image
     try { image = await this.page.screenshot({ type: 'jpeg', quality: 92, timeout: 2000 }) }
     catch { throw Error('登录页面正在跳转，请稍后重试。') }
+    // Re-check after screenshot in case the page navigated into /oauth/callback during capture.
+    if (await isTransient()) {
+      return { phase: 'waiting', flowId: this.id, origin: this.site, viewport: VIEWPORT }
+    }
     return { phase: 'waiting', flowId: this.id, origin: url.origin, viewport: VIEWPORT, image: 'data:image/jpeg;base64,' + image.toString('base64') }
   }
   async input({ flowId, kind, x, y, text, key, deltaY } = {}) {
