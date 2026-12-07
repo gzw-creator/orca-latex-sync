@@ -1,7 +1,8 @@
 {
   "name": "cstcloud-latex-sync",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Sync local TeX saves to a CSTCloud LaTeX project",
   "engines": {
@@ -9,8 +10,9 @@
   },
   "scripts": {
     "web": "node src/web-server.mjs",
+    "build:worker": "node scripts/build-worker.mjs",
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check src/fs-adapter.mjs && node --check src/login-flow.mjs && node --check src/projects.mjs && node --check src/project-upload.mjs && node --check src/panel.js && node --check src/remote.mjs && node --check src/sync.mjs && node --check src/binding-history.mjs && node --check src/deletion-sync.mjs && node --check src/ot.mjs && node --check src/session.mjs && node --check src/workspace-routing.mjs && node --check src/web-server.mjs && node --check src/worker.mjs",
+    "check": "node --check src/fs-adapter.mjs && node --check src/login-flow.mjs && node --check src/projects.mjs && node --check src/project-upload.mjs && node --check src/panel.js && node --check src/remote.mjs && node --check src/sync.mjs && node --check src/binding-history.mjs && node --check src/deletion-sync.mjs && node --check src/ot.mjs && node --check src/session.mjs && node --check src/workspace-routing.mjs && node --check src/web-server.mjs && node --check src/worker.mjs && node --check src/worker.bundle.mjs",
     "browser:install": "playwright install chromium"
   },
   "dependencies": {

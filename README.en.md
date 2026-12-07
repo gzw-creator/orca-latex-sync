@@ -28,16 +28,21 @@ Setting up and maintaining a local LaTeX compilation toolchain (such as TeX Live
 
 **Requirements**: Orca `>= 1.4.248` and Chrome or Edge installed on your computer (automatically detected by the plugin; no separate browser download needed).
 
-### 1. Download the Ready-to-Use Release
-1. Open the **[Releases](https://github.com/gzw-creator/orca-latex-sync/releases)** page of this repository.
-2. Download the latest release archive (e.g., `latex-sync-v0.1.0.zip`), which already bundles all runtime dependencies.
-3. Extract the archive to a permanent folder on your machine (e.g., `D:\orca-plugins\latex-sync`).
+### Option 1: Install via Orca Community Catalog / CLI
 
-### 2. Add and Enable in Orca
-1. Open Orca and go to **Settings → Plugins**.
-2. Under **Development folders**, add the extracted `latex-sync` folder.
-3. Review and click **Approve / Enable** to grant the required permissions (plugin settings, workspace info, and opening files in Orca editor tabs).
-4. Click the cloud icon in Orca's sidebar to open the **latex-sync** panel.
+- **Open in Orca**: [Open in Orca (Community Catalog)](https://orca.dev/plugins/gzw-creator.cstcloud-latex-sync?catalog=community) · [Plugin Directory Page](https://www.onorca.dev/plugins/gzw-creator/orca-latex-sync)
+
+```bash
+orca plugin install gzw-creator/orca-latex-sync
+```
+
+> Community installs include the bundled worker dependencies. Interactive browser sign-in uses Playwright lazily; run `npm install --omit=dev` in the installed plugin folder if needed, or use the all-in-one Release archive below.
+
+### Option 2: Download the Ready-to-Use Release Archive (Recommended)
+1. Open the **[Releases](https://github.com/gzw-creator/orca-latex-sync/releases)** page of this repository.
+2. Download the latest release archive (e.g., `latex-sync-v0.2.0.zip`), which already bundles all runtime dependencies including Playwright.
+3. Extract the archive to a permanent folder on your machine (e.g., `D:\orca-plugins\latex-sync`).
+4. In Orca, go to **Settings → Plugins → Development folders**, add the extracted `latex-sync` folder, approve the permissions, and click the cloud icon in the sidebar.
 
 > To upgrade later, extract the new release archive over the folder and click the reload icon in the top-right corner of the panel.
 

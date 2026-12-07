@@ -2,14 +2,21 @@
   "manifestVersion": 2,
   "id": "cstcloud-latex-sync",
   "name": "latex-sync",
-  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "version": "0.2.0",
   "description": "Sync LaTeX projects with CSTCloud or Overleaf.",
+  "license": "MIT",
+  "author": {
+    "name": "gzw-creator",
+    "url": "https://github.com/gzw-creator"
+  },
+  "repository": "https://github.com/gzw-creator/orca-latex-sync",
   "engines": {
     "orca": ">=1.4.248"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
-  "main": "src/worker.mjs",
+  "main": "src/worker.bundle.mjs",
   "contributes": {
     "settings": [
       { "key": "site", "title": "Project site", "type": "string", "default": "https://latex.cstcloud.cn" },

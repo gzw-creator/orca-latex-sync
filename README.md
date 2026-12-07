@@ -28,16 +28,21 @@
 
 **环境要求**：Orca `>= 1.4.248`、本机已安装 Chrome 或 Edge 浏览器（插件会自动调用，无需额外下载浏览器）。
 
-### 1. 下载成品包
-1. 打开本仓库右侧的 **[Releases](https://github.com/gzw-creator/orca-latex-sync/releases)** 页面。
-2. 下载最新版本的成品压缩包（如 `latex-sync-v0.1.0.zip`，已包含运行所需的全部依赖，无需克隆源码）。
-3. 将压缩包解压到本地固定位置（例如 `D:\orca-plugins\latex-sync`）。
+### 方式一：通过 Orca 社区目录 / CLI 安装
 
-### 2. 在 Orca 中添加并启用插件
-1. 打开 Orca，进入 **Settings（设置）→ Plugins（插件）**。
-2. 在 **Development folders（插件目录）** 中点击添加，选择刚才解压出的 `latex-sync` 文件夹。
-3. 在弹出的权限确认窗口中点击 **Approve / Enable（批准并启用）**（授予插件读写自身设置、读取工作区信息以及在 Orca 主窗口打开文件标签页的权限）。
-4. 启用后，点击 Orca 侧边栏中的云朵图标即可打开 **latex-sync** 面板。
+- **在 Orca 中打开**：[Open in Orca (Community Catalog)](https://orca.dev/plugins/gzw-creator.cstcloud-latex-sync?catalog=community) · [查看插件页](https://www.onorca.dev/plugins/gzw-creator/orca-latex-sync)
+
+```bash
+orca plugin install gzw-creator/orca-latex-sync
+```
+
+> 社区直装版本已内嵌核心同步与打包依赖；如需在面板内使用交互式浏览器登录，请在插件目录补充安装 `playwright`（`npm install --omit=dev`），或直接使用下方自带全部依赖的 Release 成品包。
+
+### 方式二：下载带全部依赖的成品包（开箱即用，推荐）
+1. 打开本仓库右侧的 **[Releases](https://github.com/gzw-creator/orca-latex-sync/releases)** 页面。
+2. 下载最新版本的成品压缩包（如 `latex-sync-v0.2.0.zip`，已包含运行所需的全部依赖，无需克隆源码）。
+3. 将压缩包解压到本地固定位置（例如 `D:\orca-plugins\latex-sync`）。
+4. 打开 Orca，进入 **Settings（设置）→ Plugins（插件）→ Development folders（插件目录）** 添加解压出的 `latex-sync` 文件夹，批准权限后点击侧边栏云朵图标即可打开 **latex-sync** 面板。
 
 > 后续发布新版本时，下载新版压缩包覆盖解压，点击面板右上角刷新图标即可重载生效。
 

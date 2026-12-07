@@ -1,8 +1,27 @@
-import { chromium } from 'playwright'
 import { mkdir, chmod, readFile, writeFile, rename, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { homedir } from 'node:os'
 import { createHash, randomUUID } from 'node:crypto'
+
+let cachedChromium = null
+
+export async function loadChromium() {
+  if (cachedChromium) return cachedChromium
+  for (const specifier of ['playwright', 'playwright-core']) {
+    try {
+      const mod = await import(specifier)
+      if (mod?.chromium) {
+        cachedChromium = mod.chromium
+        return cachedChromium
+      }
+    } catch { /* Try next Playwright package. */ }
+  }
+  const error = Error(
+    '未检测到 Playwright 运行时，无法启动登录或同步浏览器。请从 GitHub Release 下载带依赖的完整安装包，或在插件目录执行 npm install --omit=dev 后重试。'
+  )
+  error.code = 'playwright_missing'
+  throw error
+}
 
 export const SITE = 'https://latex.cstcloud.cn'
 export const OVERLEAF = 'https://www.overleaf.com'
@@ -111,14 +130,16 @@ export async function readSession(file) {
   return value
 }
 
-export async function launchBrowser(options = {}, browserType = chromium) {
+export async function launchBrowser(options = {}, browserType = null) {
+  const resolvedBrowser = browserType || await loadChromium()
+  const isDefaultBrowser = !browserType || resolvedBrowser === cachedChromium
   const base = { headless: true, args: ['--disable-gpu'], ...proxyOptions(), ...options }
   try {
-    return await browserType.launch(base)
+    return await resolvedBrowser.launch(base)
   } catch (firstError) {
-    if (browserType !== chromium || base.channel || base.executablePath) throw firstError
+    if (!isDefaultBrowser || base.channel || base.executablePath) throw firstError
     for (const channel of ['chrome', 'msedge']) {
-      try { return await browserType.launch({ ...base, channel }) }
+      try { return await resolvedBrowser.launch({ ...base, channel }) }
       catch { /* Try next installed system browser. */ }
     }
     throw firstError

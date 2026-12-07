@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { chromium as realChromium } from 'playwright'
-import { SITE, OVERLEAF, authenticated, launchBrowser, savePrivate } from './session.mjs'
+import { SITE, OVERLEAF, authenticated, launchBrowser, loadChromium, savePrivate } from './session.mjs'
 
 const HOSTS = new Set(['latex.cstcloud.cn', 'aai.cstcloud.net', 'passport.escience.cn'])
 const VIEWPORT = { width: 480, height: 720 }
@@ -33,7 +32,7 @@ export function siteStorage(state, site = SITE) {
 
 /** A temporary login-only browser. No password fields, cookies or tokens are returned to UI. */
 export class LoginFlow {
-  constructor({ sessionFile, site = SITE, chromium = realChromium, verify = authenticated, save = savePrivate }) {
+  constructor({ sessionFile, site = SITE, chromium = null, verify = authenticated, save = savePrivate }) {
     this.sessionFile = sessionFile
     this.site = site
     this.chromium = chromium
@@ -53,7 +52,8 @@ export class LoginFlow {
     this.id = randomUUID()
     this.phase = 'waiting'
     try {
-      this.browser = await launchBrowser({ headless: true }, this.chromium)
+      const browserType = this.chromium || await loadChromium()
+      this.browser = await launchBrowser({ headless: true }, browserType)
       this.context = await this.browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 2 })
       await this.context.route('**/*', route => {
         const req = route.request()
@@ -63,8 +63,9 @@ export class LoginFlow {
       this.page = await this.context.newPage()
       await this.page.goto(this.site + (this.site === SITE ? '/oidc/login' : '/login'), { waitUntil: 'domcontentloaded', timeout: 30000 })
       return await this.poll(this.id)
-    } catch {
+    } catch (error) {
       await this.close()
+      if (error?.code === 'playwright_missing') throw error
       throw Error('无法打开登录窗口，请确认 Chromium 已安装且网络可访问所选站点。')
     }
   }
