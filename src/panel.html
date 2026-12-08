@@ -106,9 +106,9 @@
 <dialog id="uploadDialog" aria-labelledby="uploadTitle">
   <div class="dialog-head"><h3 id="uploadTitle" data-zh="新建项目">New project</h3><button id="closeUpload" data-zh="取消">Cancel</button></div>
   <label id="uploadNameLabel" for="uploadName" data-zh="远端项目名称">New project name</label><input id="uploadName" maxlength="100" autocomplete="off">
-  <label for="uploadDirectory" data-zh="本地空目录">Empty local folder</label>
-  <div class="directory-field"><input id="uploadDirectory" placeholder="Choose an empty folder" data-placeholder-zh="选择空文件夹" autocomplete="off"><button id="browseUpload" data-zh="浏览…">Browse…</button></div>
-  <p class="hint" data-zh="本地目录必须为空文件夹，且远端不存在同名项目。">The local folder must be empty and no remote project may share the same name.</p>
+  <label for="uploadDirectory" data-zh="本地目录">Local folder</label>
+  <div class="directory-field"><input id="uploadDirectory" placeholder="Choose a local folder" data-placeholder-zh="选择本地文件夹" autocomplete="off"><button id="browseUpload" data-zh="浏览…">Browse…</button></div>
+  <p class="hint" data-zh="选择已有的 LaTeX 目录并上传，或选择空文件夹创建空白项目。">Upload an existing LaTeX folder or choose an empty folder to create a starter project.</p>
   <p id="uploadPath" class="directory-path" hidden></p>
   <p id="uploadStatus" role="status"></p>
   <ul id="uploadFiles"></ul>
@@ -185,5 +185,6 @@
     <div class="dialog-actions"><button id="saveCustomSite" class="primary" data-zh="添加并切换">Add &amp; Switch</button></div>
   </form>
 </dialog>
+<div id="syncProgressText" aria-hidden="true" hidden></div>
 <div id="operationProgress" role="progressbar" hidden><span aria-hidden="true"></span></div>
 <script src="panel.js"></script></body></html>

@@ -8,41 +8,60 @@ const maxBytes = 50_000_000
 const maxFiles = 180
 const starterDocument = Buffer.from('\\documentclass{article}\n\\begin{document}\n\n\\end{document}\n')
 
-export async function planUpload(directory, { allowEmpty = false, onProgress } = {}) {
-  if (typeof directory !== 'string' || !path.isAbsolute(directory) || directory.length > 4096) {
+export async function planUpload(directory, { allowEmpty = false, onProgress, fs } = {}) {
+  const paths = fs?.isRemote ? fs : path
+  if (typeof directory !== 'string' || !paths.isAbsolute(directory) || directory.length > 4096) {
     throw new SyncError('upload_input', '请选择要上传的本地目录。')
   }
-  const root = path.resolve(directory)
+  const root = paths.resolve(directory)
   const files = []
   let bytes = 0
   onProgress?.({ phase: 'scanning', completed: 0, total: 0, detail: null })
+  const include = name => !name.startsWith('.') && !/^(node_modules|Thumbs\.db|desktop\.ini)$/i.test(name)
+  const isSource = name => !/\.(aux|log|fls|fdb_latexmk|synctex(?:\.gz)?|toc|lof|lot|out|blg)$/i.test(name)
+  const add = (name, size, mtime) => {
+    if (name.includes('\\')) throw new SyncError('upload_input', '文件名含有不支持的反斜杠。')
+    bytes += size
+    if (bytes > maxBytes || files.length >= maxFiles) throw new SyncError('upload_input', '一次最多上传 180 个文件，文件总大小不得超过 50 MB。')
+    files.push({ name, size, mtime })
+    onProgress?.({ phase: 'scanning', completed: files.length, total: 0, detail: name })
+  }
   const visit = async (absolute, prefix = '') => {
     for (const entry of await readdir(absolute, { withFileTypes: true })) {
-      if (entry.name.startsWith('.') || /^(node_modules|Thumbs\.db|desktop\.ini)$/i.test(entry.name)) continue
+      if (!include(entry.name)) continue
       const source = path.join(absolute, entry.name)
       const name = prefix + entry.name
       if (entry.isDirectory()) await visit(source, name + '/')
-      else if (entry.isFile() && !/\.(aux|log|fls|fdb_latexmk|synctex(?:\.gz)?|toc|lof|lot|out|blg)$/i.test(name)) {
-        if (entry.name.includes('\\')) throw new SyncError('upload_input', '文件名含有不支持的反斜杠。')
+      else if (entry.isFile() && isSource(name)) {
         const info = await lstat(source)
         if (!info.isFile()) throw new SyncError('upload_changed', '目录内容已变化，请重新预览。')
-        bytes += info.size
-        if (bytes > maxBytes || files.length >= maxFiles) throw new SyncError('upload_input', '一次最多上传 180 个文件，文件总大小不得超过 50 MB。')
-        files.push({ name, size: info.size, mtime: info.mtimeMs })
-        onProgress?.({ phase: 'scanning', completed: files.length, total: 0, detail: name })
+        add(name, info.size, info.mtimeMs)
       }
     }
   }
-  if (!(await lstat(root)).isDirectory()) throw new SyncError('upload_input', '请选择一个实际目录。')
-  await visit(root)
+  if (fs?.isRemote) {
+    if (!(await fs.lstat(root)).isDirectory) throw new SyncError('upload_input', '请选择一个实际目录。')
+    const { entries } = await fs.listTree(root, Infinity)
+    const visitRemote = entries => {
+      for (const entry of entries) {
+        if (!include(entry.name)) continue
+        if (entry.kind === 'dir') visitRemote(entry.children)
+        else if (isSource(entry.name)) add(entry.path, entry.size)
+      }
+    }
+    visitRemote(entries)
+  } else {
+    if (!(await lstat(root)).isDirectory()) throw new SyncError('upload_input', '请选择一个实际目录。')
+    await visit(root)
+  }
   const starter = allowEmpty && files.length === 0
   if (!starter && !files.some(file => /\.tex$/i.test(file.name))) throw new SyncError('upload_input', '目录中至少需要一个 .tex 文件。')
   files.sort((a, b) => a.name.localeCompare(b.name))
   return { root, files, bytes, starter }
 }
 
-export async function buildProjectZip(plan, { onProgress } = {}) {
-  const current = await planUpload(plan.root, { allowEmpty: plan.starter })
+export async function buildProjectZip(plan, { onProgress, fs } = {}) {
+  const current = await planUpload(plan.root, { allowEmpty: plan.starter, fs })
   if (current.starter !== plan.starter || JSON.stringify(current.files) !== JSON.stringify(plan.files)) throw new SyncError('upload_changed', '目录内容已变化，请重新预览。')
   const entries = Object.create(null)
   const total = plan.starter ? 1 : plan.files.length
@@ -54,6 +73,13 @@ export async function buildProjectZip(plan, { onProgress } = {}) {
   }
   for (const file of plan.files) {
     onProgress?.({ phase: 'packaging', completed, total, detail: file.name })
+    if (fs?.isRemote) {
+      const { buffer } = await fs.readBinary(plan.root, file.name)
+      if (buffer.length !== file.size) throw new SyncError('upload_changed', '目录内容已变化，请重新预览。')
+      entries[file.name] = buffer
+      completed++
+      continue
+    }
     const source = path.join(plan.root, file.name)
     const handle = await open(source, 'r')
     try {

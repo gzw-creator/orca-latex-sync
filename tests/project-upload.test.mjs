@@ -5,13 +5,34 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { strFromU8, unzipSync } from 'fflate'
 import { createController } from '../src/worker.mjs'
-import { importProject } from '../src/project-upload.mjs'
+import { buildProjectZip, importProject, planUpload } from '../src/project-upload.mjs'
 
 const testState = await mkdtemp(path.join(tmpdir(), 'latex-upload-state-'))
 process.env.XDG_STATE_HOME = testState
 after(() => rm(testState, { recursive: true, force: true }))
 
-test('preview, create and bind require an empty local folder and start syncing the new project', async () => {
+test('packages a nonempty SSH directory with nested bibliography files', async () => {
+  const root = '/mnt/data/paper'
+  const entries = [
+    { kind: 'file', name: 'main.tex', path: 'main.tex', size: 4 },
+    { kind: 'dir', name: 'refs', children: [
+      { kind: 'file', name: 'library.bib', path: 'refs/library.bib', size: 3 }
+    ] }
+  ]
+  const fs = {
+    isRemote: true, isAbsolute: path.posix.isAbsolute, resolve: path.posix.resolve,
+    lstat: async () => ({ isDirectory: true }),
+    listTree: async () => ({ entries }),
+    readBinary: async (_root, name) => ({ buffer: Buffer.from(name === 'main.tex' ? 'text' : 'bib') })
+  }
+  const plan = await planUpload(root, { fs, allowEmpty: true })
+  assert.equal(plan.starter, false)
+  const archive = unzipSync(await buildProjectZip(plan, { fs }))
+  assert.equal(strFromU8(archive['main.tex']), 'text')
+  assert.equal(strFromU8(archive['refs/library.bib']), 'bib')
+})
+
+test('previews and uploads an existing LaTeX directory and starts syncing it', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'latex-import-'))
   const handlers = new Map()
   const settings = {}
@@ -26,9 +47,10 @@ test('preview, create and bind require an empty local folder and start syncing t
   const id = 'a'.repeat(24)
   const project = { id, name: '论文', url: 'https://latex.cstcloud.cn/project/' + id, accessLevel: 'owner' }
   let uploads = 0
+  const files = ['main.tex', 'refs/library.bib']
   class Engine {
     async start(expectedDocs) {
-      assert.deepEqual(expectedDocs, ['main.tex'])
+      assert.deepEqual(expectedDocs, files)
       this.running = true
     }
     async stop() { this.running = false }
@@ -47,16 +69,23 @@ test('preview, create and bind require an empty local folder and start syncing t
       uploads++
       assert.equal(name, project.name)
       const contents = unzipSync(archive)
-      assert.deepEqual(Object.keys(contents), ['main.tex'])
+      assert.deepEqual(Object.keys(contents), files)
+      assert.equal(strFromU8(contents['main.tex']), 'Existing manuscript\n')
+      assert.equal(strFromU8(contents['refs/library.bib']), '% bibliography\n')
       return project
     }
   })
   const run = (name, input) => handlers.get('project.' + name)(input)
   try {
+    await mkdir(path.join(root, 'refs'))
+    await writeFile(path.join(root, 'main.tex'), 'Existing manuscript\n')
+    await writeFile(path.join(root, 'refs', 'library.bib'), '% bibliography\n')
+    await writeFile(path.join(root, 'main.log'), 'build output')
     await controller.bootstrap()
     const preview = await run('uploadPreview', { localDir: root, name: project.name, allowEmpty: true })
     assert.equal(preview.ok, true)
-    assert.deepEqual(preview.value.files, ['main.tex'])
+    assert.deepEqual(preview.value.files, files)
+    assert.equal(preview.value.starter, false)
     assert.equal(uploads, 0)
     const input = { token: preview.value.token, name: project.name }
     const result = await run('upload', input)
@@ -64,6 +93,7 @@ test('preview, create and bind require an empty local folder and start syncing t
     assert.equal(result.value.project.id, id)
     assert.equal(result.value.app.sync.running, true)
     assert.equal(result.value.app.binding.localDir, root)
+    assert.equal(await readFile(path.join(root, 'main.tex'), 'utf8'), 'Existing manuscript\n')
     assert.equal(settings.enabled, true)
     assert.equal((await run('upload', input)).ok, false)
     assert.equal(uploads, 1)

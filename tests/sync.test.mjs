@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readFile, rm, symlink, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile, readFile, rm, symlink, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { SyncEngine, localPath, initializeLocal, readLocal } from '../src/sync.mjs'
+import { SyncEngine, hash, localPath, initializeLocal, readLocal } from '../src/sync.mjs'
 import { textPatch } from '../src/ot.mjs'
 import { SyncError, flattenTree } from '../src/remote.mjs'
 import { projectId, savePrivate, readSession } from '../src/session.mjs'
@@ -37,6 +37,39 @@ async function until(check) {
   while (Date.now() < end) { if (await check()) return; await new Promise(r => setTimeout(r, 30)) }
   throw Error('Timed out waiting for filesystem sync')
 }
+
+test('uploads new nested documents both at startup and on add, then persists verified baselines', async () => {
+  const f = await fixture()
+  try {
+    const offline = 'tables/intro-discrepancy.tex'
+    const online = 'tables/revised.tex'
+    const created = new Map()
+    const read = f.remote.read.bind(f.remote)
+    f.remote.read = async name => created.get(name) ?? read(name)
+    f.remote.createDocument = async (name, text) => {
+      assert.ok(!f.remote.docs.has(name))
+      const document = { text, version: 1 }
+      created.set(name, document)
+      f.remote.docs.set(name, name)
+      return document
+    }
+    await f.engine.stop()
+    await mkdir(path.join(f.root, 'tables'))
+    await writeFile(path.join(f.root, offline), 'offline\r\n')
+    await writeFile(path.join(f.root, 'main.log'), 'build output')
+    await f.engine.start()
+    assert.equal(created.get(offline)?.text, 'offline\n')
+    await writeFile(path.join(f.root, online), 'online\n')
+    await until(() => f.engine.snapshot().files[online]?.state === 'synced')
+    assert.deepEqual([...created.keys()], [offline, online])
+    const { baseline } = JSON.parse(await readFile(f.engine.stateFile, 'utf8'))
+    assert.equal(baseline[offline], hash('offline\n'))
+    assert.equal(baseline[online], hash('online\n'))
+    await f.engine.stop()
+    await f.engine.start()
+    assert.deepEqual([...created.keys()], [offline, online])
+  } finally { await f.close() }
+})
 
 test('real filesystem saves are debounced, pushed once and acknowledged by remote readback', async () => {
   const f = await fixture()

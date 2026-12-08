@@ -129,6 +129,12 @@ function formatProgressText(progress, fallbackEn, fallbackZh) {
 function drawProgress() {
   const line = $('operationProgress')
   const task = foregroundProgress
+  const status = $('syncProgressText')
+  const syncText = !task && syncInProgress
+    ? formatProgressText(syncProgressData, 'Syncing project files', '正在同步项目文件')
+    : ''
+  status.hidden = !syncText
+  status.textContent = status.title = syncText
   const visible = Boolean(task || syncInProgress || syncPulseTimer)
   const dialog = task?.[2] ? $(task[2]) : null
   const parent = dialog?.open ? dialog : document.body
@@ -154,7 +160,8 @@ function drawProgress() {
       line.dataset.mode = 'working'
       line.style.removeProperty('--progress')
       line.removeAttribute('aria-valuenow')
-      line.removeAttribute('aria-valuetext')
+      if (syncText) line.setAttribute('aria-valuetext', syncText)
+      else line.removeAttribute('aria-valuetext')
     }
     if (task?.[3] && activeData && dialog?.open) {
       const statusEl = $(task[3])
@@ -770,13 +777,20 @@ function fileIcon() {
   svg.append(path)
   return svg
 }
-function buildTreeNodes(entries, depth = 0) {
+function buildTreeNodes(entries, storageKey, expanded, depth = 0) {
   const frag = document.createDocumentFragment()
   for (const entry of entries) {
     if (entry.kind === 'dir') {
       const details = document.createElement('details')
       details.className = 'tree-dir'
-      if (depth === 0) details.open = true
+      const defaultOpen = depth === 0
+      details.open = expanded.get(entry.path) ?? defaultOpen
+      details.ontoggle = () => {
+        if (!details.isConnected) return
+        if (details.open === defaultOpen) expanded.delete(entry.path)
+        else expanded.set(entry.path, details.open)
+        try { localStorage.setItem(storageKey, JSON.stringify([...expanded])) } catch {}
+      }
       const summary = document.createElement('summary')
       const name = document.createElement('span')
       name.className = 'tree-file-name'
@@ -784,7 +798,7 @@ function buildTreeNodes(entries, depth = 0) {
       summary.append(folderIcon(), name)
       const children = document.createElement('div')
       children.className = 'tree-children'
-      children.append(buildTreeNodes(entry.children || [], depth + 1))
+      children.append(buildTreeNodes(entry.children || [], storageKey, expanded, depth + 1))
       details.append(summary, children)
       frag.append(details)
     } else {
@@ -826,7 +840,10 @@ async function refreshProjectTree(force = false) {
       $('projectTree').replaceChildren(empty)
       return
     }
-    $('projectTree').replaceChildren(buildTreeNodes(entries))
+    const storageKey = 'latex-sync-tree:' + key
+    let expanded = new Map()
+    try { expanded = new Map(JSON.parse(localStorage.getItem(storageKey) || '[]')) } catch {}
+    $('projectTree').replaceChildren(buildTreeNodes(entries, storageKey, expanded))
   } catch {
     if (seq === treeRequestSeq) {
       const empty = document.createElement('p')
@@ -1082,7 +1099,7 @@ $('confirmUpload').onclick = () => action(async () => {
     const name = $('uploadName').value.trim()
     const localDir = $('uploadDirectory').value
     if (!localDir || !name) {
-      $('uploadStatus').textContent = tr('Enter a project name and choose an empty local folder.', '请输入项目名称并选择本地空目录。')
+      $('uploadStatus').textContent = tr('Enter a project name and choose a local folder.', '请输入项目名称并选择本地目录。')
       return
     }
     $('uploadStatus').textContent = tr('Preparing preview…', '正在准备预览…')
@@ -1091,7 +1108,9 @@ $('confirmUpload').onclick = () => action(async () => {
       if (!$('uploadDialog').open) return
       reviewState({ ...preview, requestedName: name })
       $('uploadPath').textContent = `${preview.root} → ${name}`
-      $('uploadStatus').textContent = tr('Create a blank project with a starter main.tex.', '创建包含 main.tex 模板的空白项目。')
+      $('uploadStatus').textContent = preview.starter
+        ? tr('Create a blank project with a starter main.tex.', '创建包含 main.tex 模板的空白项目。')
+        : tr('Upload the listed files and start two-way sync.', '上传下列文件并启动双向同步。')
       $('uploadFiles').replaceChildren(...preview.files.map(file => {
         const item = document.createElement('li')
         item.textContent = file
@@ -1169,6 +1188,7 @@ function schedulePoll(delay) {
 }
 function resetWorkspace() {
   workspaceRevision++
+  treeRequestSeq++
   activeWorkspace = null
   latestView = null
   stopOperationPolling()
@@ -1233,6 +1253,11 @@ window.addEventListener('pagehide', () => {
   stopOperationPolling()
   clearTimeout(syncPulseTimer)
   clearLogin()
+})
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return
+  closed = false
+  schedulePoll(0)
 })
 $('language').onchange = () => {
   language = $('language').value

@@ -60,7 +60,7 @@ All settings are managed visually inside the **latex-sync** panel:
 
 1. **Sign In**: Select your project site and click **Sign in**. Complete authentication in the official sign-in dialog; once verified, the dialog closes automatically and loads your projects.
 2. **Start Project Sync** (two icons on the top right of the project section):
-   - **New project (`+`)**: Enter a project name and pick an **empty local folder** (with no same-name remote project) to create a starter project and start syncing.
+   - **New project (`+`)**: Enter an unused project name and choose a local folder containing a `.tex` file. Review the files, then upload and start two-way sync. Choose an empty folder to create a project with a starter `main.tex`.
    - **Pull project (`↓`)**: Pick a remote project and an **empty local folder** to download all project files and start two-way sync.
 3. **Edit Locally & Compile Online**:
    - Click any file in the **Project files** tree under **Current project** to open it in a new Orca editor tab. Saving automatically pushes updates to CSTCloud / Overleaf for fast online compilation.

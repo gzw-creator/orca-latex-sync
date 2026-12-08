@@ -69,6 +69,40 @@ test('Overleaf connects to its own project and reads back edits', async () => {
   await remote.close()
 })
 
+test('creates a document under its new folder and reuses the server mapping on discovery', async () => {
+  const { state, remote } = mockSite()
+  const rootId = '1'.repeat(24)
+  const folderId = '2'.repeat(24)
+  const docId = '3'.repeat(24)
+  const root = { _id: rootId, folders: [] }
+  const name = 'tables/intro-discrepancy.tex'
+  await remote.connect()
+  remote.readTree = async () => ({ project: { rootFolder: [root] } })
+  remote.context.request.get = async () => ({ ok: () => true, text: async () => '<meta name="ol-csrfToken" content="token">' })
+  const posts = []
+  remote.context.request.post = async (url, { data }) => {
+    posts.push(data)
+    if (url.endsWith('/folder')) {
+      root.folders.push({ _id: folderId, name: data.name, docs: [] })
+      return { ok: () => true, json: async () => ({ _id: folderId }) }
+    }
+    assert.ok(url.endsWith('/doc'))
+    root.folders[0].docs.push({ _id: docId, name: data.name })
+    state.text = ''
+    state.version = 0
+    return { ok: () => true, json: async () => ({ _id: docId }) }
+  }
+  assert.equal((await remote.createDocument(name, 'new text\n')).text, 'new text\n')
+  assert.equal(remote.docs.get(name), docId)
+  assert.equal(await remote.createDocument(name, 'different text'), null)
+  assert.equal((await remote.read(name)).text, 'new text\n')
+  assert.deepEqual(posts, [
+    { name: 'tables', parent_folder_id: rootId },
+    { name: 'intro-discrepancy.tex', parent_folder_id: folderId }
+  ])
+  await remote.close()
+})
+
 test('adapter detects a changed version before submitting and refuses unsupported document OT', async () => {
   const { state, remote } = mockSite()
   await remote.connect()

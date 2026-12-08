@@ -155,7 +155,7 @@ export class OverleafRemote {
   }
   async read(name) {
     const id = this.docs.get(name)
-    if (!id) throw new SyncError('unmapped_file', `远端没有对应文档：${name}。当前版本不自动创建或删除文件。`)
+    if (!id) throw new SyncError('unmapped_file', `远端没有对应文档：${name}。`)
     const result = await this.page.evaluate(id => new Promise(resolve => {
       const sync = window.__cstSync
       if (!sync || sync.broken) return resolve({ error: 'disconnected' })
@@ -211,6 +211,51 @@ export class OverleafRemote {
     const file = this.files.get(name)
     if (!file || !file.folderId) throw new SyncError('unmapped_file', `远端没有对应附件文件：${name}。`)
     return this.uploadFileToFolder(file.folderId, file.name, buffer)
+  }
+  async createDocument(name, text) {
+    const { project } = await this.readTree(true)
+    const root = Array.isArray(project.rootFolder) ? project.rootFolder[0] : project.rootFolder
+    let folderId = root?._id
+    if (!/^[a-f\d]{24}$/i.test(folderId || '')) throw new SyncError('upload_input', '无法确定远端根目录。')
+    const docs = flattenTree(project)
+    const files = flattenFiles(project)
+    const folders = flattenFolders(project)
+    if (docs.has(name)) {
+      this.docs.set(name, docs.get(name))
+      return null
+    }
+    const occupied = relative => docs.has(relative) || files.has(relative)
+    if (occupied(name) || folders.has(name)) throw new SyncError('conflict', `远端路径已被占用：${name}`)
+    const parts = name.split('/')
+    const filename = parts.pop()
+    let relative = ''
+    for (const part of parts) {
+      relative = relative ? `${relative}/${part}` : part
+      const existing = folders.get(relative)
+      if (occupied(relative) || (!existing && this.folders.has(relative))) {
+        throw new SyncError('conflict', `远端目录已变化：${relative}`)
+      }
+      folderId = existing || await this.createFolder(part, folderId)
+      this.folders.set(relative, folderId)
+    }
+
+    const headers = await projectRequestHeaders(this.context, this.site)
+    try {
+      const response = await this.context.request.post(`${this.site}/project/${this.id}/doc`, {
+        headers, data: { name: filename, parent_folder_id: folderId }, maxRedirects: 0, timeout: 20000
+      })
+      const data = await response.json().catch(() => null)
+      const id = data?._id || data?.id
+      if (!response.ok() || !/^[a-f\d]{24}$/i.test(id || '')) throw Error('Document creation not confirmed')
+      this.docs.set(name, id)
+      const current = await this.read(name)
+      if (current.text === text) return current
+      if (current.text !== '' || current.version !== 0) throw new SyncError('conflict', `远端文档已变化：${name}`)
+      return await this.write(name, text, current)
+    } catch (error) {
+      if (error.code === 'conflict') throw error
+      throw new SyncError('uncertain', `远端创建或写入结果未确认：${name}`)
+    }
   }
   async createFolder(name, parentFolderId = this.rootFolderId) {
     if (!parentFolderId) throw new SyncError('upload_input', '无法确定远端父目录。')

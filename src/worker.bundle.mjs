@@ -447,7 +447,7 @@ var OverleafRemote = class {
   }
   async read(name) {
     const id = this.docs.get(name);
-    if (!id) throw new SyncError("unmapped_file", `\u8FDC\u7AEF\u6CA1\u6709\u5BF9\u5E94\u6587\u6863\uFF1A${name}\u3002\u5F53\u524D\u7248\u672C\u4E0D\u81EA\u52A8\u521B\u5EFA\u6216\u5220\u9664\u6587\u4EF6\u3002`);
+    if (!id) throw new SyncError("unmapped_file", `\u8FDC\u7AEF\u6CA1\u6709\u5BF9\u5E94\u6587\u6863\uFF1A${name}\u3002`);
     const result = await this.page.evaluate((id2) => new Promise((resolve3) => {
       const sync = window.__cstSync;
       if (!sync || sync.broken) return resolve3({ error: "disconnected" });
@@ -505,6 +505,53 @@ var OverleafRemote = class {
     const file = this.files.get(name);
     if (!file || !file.folderId) throw new SyncError("unmapped_file", `\u8FDC\u7AEF\u6CA1\u6709\u5BF9\u5E94\u9644\u4EF6\u6587\u4EF6\uFF1A${name}\u3002`);
     return this.uploadFileToFolder(file.folderId, file.name, buffer);
+  }
+  async createDocument(name, text) {
+    const { project } = await this.readTree(true);
+    const root = Array.isArray(project.rootFolder) ? project.rootFolder[0] : project.rootFolder;
+    let folderId = root?._id;
+    if (!/^[a-f\d]{24}$/i.test(folderId || "")) throw new SyncError("upload_input", "\u65E0\u6CD5\u786E\u5B9A\u8FDC\u7AEF\u6839\u76EE\u5F55\u3002");
+    const docs = flattenTree(project);
+    const files = flattenFiles(project);
+    const folders = flattenFolders(project);
+    if (docs.has(name)) {
+      this.docs.set(name, docs.get(name));
+      return null;
+    }
+    const occupied = (relative4) => docs.has(relative4) || files.has(relative4);
+    if (occupied(name) || folders.has(name)) throw new SyncError("conflict", `\u8FDC\u7AEF\u8DEF\u5F84\u5DF2\u88AB\u5360\u7528\uFF1A${name}`);
+    const parts = name.split("/");
+    const filename = parts.pop();
+    let relative3 = "";
+    for (const part of parts) {
+      relative3 = relative3 ? `${relative3}/${part}` : part;
+      const existing = folders.get(relative3);
+      if (occupied(relative3) || !existing && this.folders.has(relative3)) {
+        throw new SyncError("conflict", `\u8FDC\u7AEF\u76EE\u5F55\u5DF2\u53D8\u5316\uFF1A${relative3}`);
+      }
+      folderId = existing || await this.createFolder(part, folderId);
+      this.folders.set(relative3, folderId);
+    }
+    const headers = await projectRequestHeaders(this.context, this.site);
+    try {
+      const response = await this.context.request.post(`${this.site}/project/${this.id}/doc`, {
+        headers,
+        data: { name: filename, parent_folder_id: folderId },
+        maxRedirects: 0,
+        timeout: 2e4
+      });
+      const data = await response.json().catch(() => null);
+      const id = data?._id || data?.id;
+      if (!response.ok() || !/^[a-f\d]{24}$/i.test(id || "")) throw Error("Document creation not confirmed");
+      this.docs.set(name, id);
+      const current = await this.read(name);
+      if (current.text === text) return current;
+      if (current.text !== "" || current.version !== 0) throw new SyncError("conflict", `\u8FDC\u7AEF\u6587\u6863\u5DF2\u53D8\u5316\uFF1A${name}`);
+      return await this.write(name, text, current);
+    } catch (error) {
+      if (error.code === "conflict") throw error;
+      throw new SyncError("uncertain", `\u8FDC\u7AEF\u521B\u5EFA\u6216\u5199\u5165\u7ED3\u679C\u672A\u786E\u8BA4\uFF1A${name}`);
+    }
   }
   async createFolder(name, parentFolderId = this.rootFolderId) {
     if (!parentFolderId) throw new SyncError("upload_input", "\u65E0\u6CD5\u786E\u5B9A\u8FDC\u7AEF\u7236\u76EE\u5F55\u3002");
@@ -1270,40 +1317,59 @@ function zipSync(data, opts) {
 var maxBytes = 5e7;
 var maxFiles = 180;
 var starterDocument = Buffer.from("\\documentclass{article}\n\\begin{document}\n\n\\end{document}\n");
-async function planUpload(directory, { allowEmpty = false, onProgress } = {}) {
-  if (typeof directory !== "string" || !path2.isAbsolute(directory) || directory.length > 4096) {
+async function planUpload(directory, { allowEmpty = false, onProgress, fs } = {}) {
+  const paths = fs?.isRemote ? fs : path2;
+  if (typeof directory !== "string" || !paths.isAbsolute(directory) || directory.length > 4096) {
     throw new SyncError("upload_input", "\u8BF7\u9009\u62E9\u8981\u4E0A\u4F20\u7684\u672C\u5730\u76EE\u5F55\u3002");
   }
-  const root = path2.resolve(directory);
+  const root = paths.resolve(directory);
   const files = [];
   let bytes = 0;
   onProgress?.({ phase: "scanning", completed: 0, total: 0, detail: null });
+  const include = (name) => !name.startsWith(".") && !/^(node_modules|Thumbs\.db|desktop\.ini)$/i.test(name);
+  const isSource = (name) => !/\.(aux|log|fls|fdb_latexmk|synctex(?:\.gz)?|toc|lof|lot|out|blg)$/i.test(name);
+  const add = (name, size, mtime) => {
+    if (name.includes("\\")) throw new SyncError("upload_input", "\u6587\u4EF6\u540D\u542B\u6709\u4E0D\u652F\u6301\u7684\u53CD\u659C\u6760\u3002");
+    bytes += size;
+    if (bytes > maxBytes || files.length >= maxFiles) throw new SyncError("upload_input", "\u4E00\u6B21\u6700\u591A\u4E0A\u4F20 180 \u4E2A\u6587\u4EF6\uFF0C\u6587\u4EF6\u603B\u5927\u5C0F\u4E0D\u5F97\u8D85\u8FC7 50 MB\u3002");
+    files.push({ name, size, mtime });
+    onProgress?.({ phase: "scanning", completed: files.length, total: 0, detail: name });
+  };
   const visit = async (absolute, prefix = "") => {
     for (const entry of await readdir(absolute, { withFileTypes: true })) {
-      if (entry.name.startsWith(".") || /^(node_modules|Thumbs\.db|desktop\.ini)$/i.test(entry.name)) continue;
+      if (!include(entry.name)) continue;
       const source = path2.join(absolute, entry.name);
       const name = prefix + entry.name;
       if (entry.isDirectory()) await visit(source, name + "/");
-      else if (entry.isFile() && !/\.(aux|log|fls|fdb_latexmk|synctex(?:\.gz)?|toc|lof|lot|out|blg)$/i.test(name)) {
-        if (entry.name.includes("\\")) throw new SyncError("upload_input", "\u6587\u4EF6\u540D\u542B\u6709\u4E0D\u652F\u6301\u7684\u53CD\u659C\u6760\u3002");
+      else if (entry.isFile() && isSource(name)) {
         const info = await lstat(source);
         if (!info.isFile()) throw new SyncError("upload_changed", "\u76EE\u5F55\u5185\u5BB9\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002");
-        bytes += info.size;
-        if (bytes > maxBytes || files.length >= maxFiles) throw new SyncError("upload_input", "\u4E00\u6B21\u6700\u591A\u4E0A\u4F20 180 \u4E2A\u6587\u4EF6\uFF0C\u6587\u4EF6\u603B\u5927\u5C0F\u4E0D\u5F97\u8D85\u8FC7 50 MB\u3002");
-        files.push({ name, size: info.size, mtime: info.mtimeMs });
-        onProgress?.({ phase: "scanning", completed: files.length, total: 0, detail: name });
+        add(name, info.size, info.mtimeMs);
       }
     }
   };
-  if (!(await lstat(root)).isDirectory()) throw new SyncError("upload_input", "\u8BF7\u9009\u62E9\u4E00\u4E2A\u5B9E\u9645\u76EE\u5F55\u3002");
-  await visit(root);
+  if (fs?.isRemote) {
+    if (!(await fs.lstat(root)).isDirectory) throw new SyncError("upload_input", "\u8BF7\u9009\u62E9\u4E00\u4E2A\u5B9E\u9645\u76EE\u5F55\u3002");
+    const { entries } = await fs.listTree(root, Infinity);
+    const visitRemote = (entries2) => {
+      for (const entry of entries2) {
+        if (!include(entry.name)) continue;
+        if (entry.kind === "dir") visitRemote(entry.children);
+        else if (isSource(entry.name)) add(entry.path, entry.size);
+      }
+    };
+    visitRemote(entries);
+  } else {
+    if (!(await lstat(root)).isDirectory()) throw new SyncError("upload_input", "\u8BF7\u9009\u62E9\u4E00\u4E2A\u5B9E\u9645\u76EE\u5F55\u3002");
+    await visit(root);
+  }
   const starter = allowEmpty && files.length === 0;
   if (!starter && !files.some((file) => /\.tex$/i.test(file.name))) throw new SyncError("upload_input", "\u76EE\u5F55\u4E2D\u81F3\u5C11\u9700\u8981\u4E00\u4E2A .tex \u6587\u4EF6\u3002");
   files.sort((a, b) => a.name.localeCompare(b.name));
   return { root, files, bytes, starter };
 }
-async function buildProjectZip(plan, { onProgress } = {}) {
-  const current = await planUpload(plan.root, { allowEmpty: plan.starter });
+async function buildProjectZip(plan, { onProgress, fs } = {}) {
+  const current = await planUpload(plan.root, { allowEmpty: plan.starter, fs });
   if (current.starter !== plan.starter || JSON.stringify(current.files) !== JSON.stringify(plan.files)) throw new SyncError("upload_changed", "\u76EE\u5F55\u5185\u5BB9\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002");
   const entries = /* @__PURE__ */ Object.create(null);
   const total = plan.starter ? 1 : plan.files.length;
@@ -1315,6 +1381,13 @@ async function buildProjectZip(plan, { onProgress } = {}) {
   }
   for (const file of plan.files) {
     onProgress?.({ phase: "packaging", completed, total, detail: file.name });
+    if (fs?.isRemote) {
+      const { buffer } = await fs.readBinary(plan.root, file.name);
+      if (buffer.length !== file.size) throw new SyncError("upload_changed", "\u76EE\u5F55\u5185\u5BB9\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002");
+      entries[file.name] = buffer;
+      completed++;
+      continue;
+    }
     const source = path2.join(plan.root, file.name);
     const handle = await open(source, "r");
     try {
@@ -3508,7 +3581,7 @@ done
 root=${q}
 if [ ! -d "$root" ]; then exit 2; fi
 cd -- "$root" || exit 2
-find . -mindepth 1 \\( -name '.git' -o -name 'node_modules' -o -name '.latex-sync-*' \\) -prune -o \\( -type d -printf 'D\\t%P\\n' -o -type f -printf 'F\\t%s\\t%P\\n' \\) 2>/dev/null | head -n ${maxItems + 1}
+find . -mindepth 1 \\( -name '.git' -o -name 'node_modules' -o -name '.latex-sync-*' \\) -prune -o \\( -type d -printf 'D\\t%P\\n' -o -type f -printf 'F\\t%s\\t%P\\n' \\) 2>/dev/null${maxItems === Infinity ? "" : ` | head -n ${maxItems + 1}`}
 `);
       if (res.code !== 0) return { root, entries: [], truncated: false };
       const lines = res.stdout.toString("utf8").split(/\r?\n/).filter(Boolean);
@@ -3984,6 +4057,23 @@ var SyncEngine = class extends EventEmitter2 {
   async persist() {
     await savePrivate(this.stateFile, { root: this.root, baseline: this.baseline });
   }
+  canCreate(name) {
+    return typeof this.remote.createDocument === "function" && SYNC_DOC_RE.test(name) && !name.split("/").some((part) => part.startsWith(".") || part === "node_modules") && !Object.hasOwn(this.baseline, name) && !this.remote.files?.has(name);
+  }
+  async localAdditions() {
+    if (typeof this.remote.createDocument !== "function") return [];
+    const { entries } = await this.fs.listTree(this.root, Infinity);
+    const names = [];
+    const visit = (nodes) => {
+      for (const entry of nodes) {
+        if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+        if (entry.kind === "dir") visit(entry.children);
+        else if (!this.remote.docs.has(entry.path) && this.canCreate(entry.path)) names.push(entry.path);
+      }
+    };
+    visit(entries);
+    return names;
+  }
   async start(expectedDocs, { onProgress } = {}) {
     if (!this.stopped) return this.snapshot();
     this.files = {};
@@ -4002,7 +4092,7 @@ var SyncEngine = class extends EventEmitter2 {
     }
     this.stopped = false;
     try {
-      await this.remote.connect();
+      await this.remote.connect({ allowEmpty: true });
       this.knownProjectName = typeof this.remote.projectName === "string" ? this.remote.projectName : null;
       await this.deletions.initialize();
       if (expectedDocs?.some((name) => !this.remote.docs.has(name))) {
@@ -4018,7 +4108,7 @@ var SyncEngine = class extends EventEmitter2 {
         });
         const changed = (file) => {
           const name = path4.relative(this.root, file).split(path4.sep).join("/");
-          if (this.remote.docs.has(name)) this.enqueue(name);
+          if (this.remote.docs.has(name) || this.canCreate(name)) this.enqueue(name);
         };
         this.watcher.on("add", changed).on("change", changed);
         this.watcher.on("unlinkDir", () => {
@@ -4033,8 +4123,8 @@ var SyncEngine = class extends EventEmitter2 {
         this.watcher.on("error", () => this.emit("watchError", { message: "\u672C\u5730\u6587\u4EF6\u76D1\u542C\u5F02\u5E38\uFF0C\u8BF7\u505C\u6B62\u540E\u91CD\u542F\u540C\u6B65\u3002" }));
         await new Promise((resolve3) => this.watcher.once("ready", resolve3));
       }
-      const names = [...this.remote.docs.keys()];
       this.chain = this.chain.then(async () => {
+        const names = [...this.remote.docs.keys(), ...await this.localAdditions()];
         const total = names.length;
         let completed = 0;
         for (const name of names) {
@@ -4083,7 +4173,7 @@ var SyncEngine = class extends EventEmitter2 {
     if (this.stopped) return;
     this.pollTimer = setTimeout(() => {
       this.chain = this.chain.then(async () => {
-        if (this.deletions.ready && Date.now() >= this.nextDeletionScan) {
+        if (Date.now() >= this.nextDeletionScan) {
           this.nextDeletionScan = Date.now() + 12e3;
           await this.deletions.scan();
           if (typeof this.remote.projectName === "string" && this.remote.projectName) {
@@ -4095,6 +4185,9 @@ var SyncEngine = class extends EventEmitter2 {
             } else if (!this.knownProjectName) {
               this.knownProjectName = this.remote.projectName;
             }
+          }
+          if (this.fs.isRemote) {
+            for (const name of await this.localAdditions()) await this.reconcile(name);
           }
         }
         const names = [...this.remote.docs.keys()];
@@ -4137,8 +4230,17 @@ var SyncEngine = class extends EventEmitter2 {
   async reconcile(name, { remoteCheck = false } = {}) {
     if (this.stopped || this.deletions.blocked(name) || this.files[name]?.state === "uncertain") return;
     try {
-      const current = await this.remote.read(name);
+      const creating = !this.remote.docs.has(name);
+      if (creating && (remoteCheck || !this.canCreate(name) || this.files[name]?.state === "conflict")) return;
       const local = await this.fs.readTextSnapshot(this.root, name);
+      let current;
+      if (creating) {
+        this.record(name, { state: "syncing" });
+        current = await this.remote.createDocument(name, local.text);
+        if (current && current.text !== local.text) throw new SyncError("uncertain", "\u8FDC\u7AEF\u56DE\u8BFB\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u6682\u505C\u6B64\u6587\u4EF6\u3002");
+        await this.deletions.remember(this.remote.folders ?? /* @__PURE__ */ new Map());
+      }
+      current ??= await this.remote.read(name);
       const localHash = hash(local.text);
       const remoteHash = hash(current.text);
       const base = this.baseline[name];
@@ -4914,6 +5016,7 @@ async function writeRemoteBinding(hostKey, patch) {
 }
 function createController(orca, { open: open3 = openSession, Login = LoginFlow, projectsFrom = listProjects, Remote = OverleafRemote, Engine = SyncEngine, pull = initializeLocal, upload = importProject, renameRemote = renameProject, workspaceRouter, localFs = createLocalFs() } = {}) {
   const runners = /* @__PURE__ */ new Map();
+  const remoteResume = /* @__PURE__ */ new Map();
   let flow, settingsTimer;
   let account = { phase: "unknown", message: "\u6B63\u5728\u68C0\u67E5\u767B\u5F55\u72B6\u6001\u2026" };
   let projects = [];
@@ -4975,7 +5078,7 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
       customSites: [...customSites],
       account,
       projects,
-      binding: { localDir: binding.localDir || "", projectUrl: binding.projectUrl || "" },
+      binding,
       sync: runner?.engine?.snapshot() || { running: false, files: {}, progress: null },
       operation: operation ? { ...operation } : null
     };
@@ -5119,7 +5222,19 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
     }
   };
   const actions = {
-    "app.status": (_input, fs) => snapshot(fs),
+    "app.status": async (_input, fs) => {
+      const value = await snapshot(fs);
+      if (fs.isRemote && value.binding.enabled && !runners.has(fs.hostKey) && Date.now() >= (remoteResume.get(fs.hostKey) ?? 0)) {
+        remoteResume.set(fs.hostKey, Infinity);
+        void serial(async () => {
+          if ((await getHostBinding(fs)).enabled) await start(fs);
+        }).catch(() => {
+        }).finally(() => {
+          remoteResume.set(fs.hostKey, Date.now() + 3e4);
+        });
+      }
+      return value;
+    },
     "site.select": async (input, fs) => {
       let target;
       try {
@@ -5447,16 +5562,23 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
           throw new SyncError("upload_input", "\u8BF7\u9009\u62E9\u8981\u65B0\u5EFA\u9879\u76EE\u7684\u672C\u5730\u76EE\u5F55\u3002");
         }
         const root = fs.resolve(input.localDir);
-        await assertDirEmpty(fs, root, "upload_input");
         const requestedName = typeof input?.name === "string" ? input.name.trim() : "";
         if (requestedName && projects.some((item) => item.name.trim().toLowerCase() === requestedName.toLowerCase())) {
           throw new SyncError("upload_input", "\u8FDC\u7AEF\u5DF2\u5B58\u5728\u540C\u540D\u9879\u76EE\uFF0C\u76EE\u6807\u9879\u76EE\u4E0D\u662F\u7A7A\u6587\u4EF6\u5939\u3002");
         }
-        const plan = fs.isRemote ? { root, files: [], bytes: 0, starter: true } : await planUpload(root, { allowEmpty: true });
+        const plan = await planUpload(root, { allowEmpty: true, fs });
+        if (plan.starter) await assertDirEmpty(fs, root, "upload_input");
         const token = randomUUID4();
         uploadPlan = { ...plan, token, hostKey: fs.hostKey };
         update({ phase: "scanning", percent: 100, completed: 1, total: 1, determinate: true });
-        return { token, root: plan.root, name: requestedName || fs.basename(plan.root), files: ["main.tex"], bytes: 0, starter: true };
+        return {
+          token,
+          root: plan.root,
+          name: requestedName || fs.basename(plan.root),
+          files: plan.starter ? ["main.tex"] : plan.files.map((file) => file.name),
+          bytes: plan.bytes,
+          starter: plan.starter
+        };
       });
     },
     "project.upload": async (input, fs) => {
@@ -5467,13 +5589,14 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
       if (!name || name.length > 100 || /[\\/:*?"<>|\u0000-\u001f]/.test(name)) {
         throw new SyncError("upload_input", "\u9879\u76EE\u540D\u79F0\u987B\u4E3A 1 \u5230 100 \u4E2A\u5B57\u7B26\uFF0C\u4E14\u4E0D\u80FD\u5305\u542B\u6587\u4EF6\u540D\u4FDD\u7559\u5B57\u7B26\u3002");
       }
-      await assertDirEmpty(fs, plan.root, "upload_input");
+      if (plan.starter) await assertDirEmpty(fs, plan.root, "upload_input");
       if (projects.some((item) => item.name.trim().toLowerCase() === name.toLowerCase())) {
         throw new SyncError("upload_input", "\u8FDC\u7AEF\u5DF2\u5B58\u5728\u540C\u540D\u9879\u76EE\uFF0C\u76EE\u6807\u9879\u76EE\u4E0D\u662F\u7A7A\u6587\u4EF6\u5939\u3002");
       }
       uploadPlan = null;
       return runOperation("create", "packaging", async ({ update, range }) => {
-        const zip = fs.isRemote ? await buildProjectZip({ root: process.cwd(), files: [], bytes: 0, starter: true }) : await buildProjectZip(plan, {
+        const zip = await buildProjectZip(plan, {
+          fs,
           onProgress: (event) => {
             if (event.phase === "compressing") {
               update({ phase: "packaging", percent: 26, completed: event.total, total: event.total, detail: null });
@@ -5503,19 +5626,22 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
         try {
           await setHostBinding(fs, { enabled: false });
           await stopHost(fs.hostKey);
-          update({ phase: "pulling", percent: 75 });
-          const connection = await open3(await sessionPath());
-          let remote;
-          try {
-            remote = new Remote(connection.context, project.url);
-            await pull(remote, plan.root, { skipExisting: true, onProgress: range(75, 84, "pulling"), fs });
-          } finally {
-            await remote?.close();
-            await connection.close();
+          if (plan.starter) {
+            update({ phase: "pulling", percent: 75 });
+            const connection = await open3(await sessionPath());
+            let remote;
+            try {
+              remote = new Remote(connection.context, project.url);
+              await pull(remote, plan.root, { skipExisting: true, onProgress: range(75, 84, "pulling"), fs });
+            } finally {
+              await remote?.close();
+              await connection.close();
+            }
           }
           await setHostBinding(fs, { projectUrl: project.url, localDir: plan.root });
           update({ phase: "starting_sync", percent: 85, detail: null });
-          await start(fs, ["main.tex"], range(85, 98, "starting_sync"));
+          const expectedDocs = plan.starter ? ["main.tex"] : plan.files.map((file) => file.name).filter((name2) => SYNC_DOC_RE.test(name2));
+          await start(fs, expectedDocs, range(85, 98, "starting_sync"));
           await setHostBinding(fs, { enabled: true });
         } catch (error) {
           await stopHost(fs.hostKey);

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import chokidar from 'chokidar'
 import { savePrivate } from './session.mjs'
-import { SyncError } from './remote.mjs'
+import { SyncError, SYNC_DOC_RE } from './remote.mjs'
 import { DeletionSync } from './deletion-sync.mjs'
 import { createLocalFs, localFilePath } from './fs-adapter.mjs'
 
@@ -174,6 +174,25 @@ export class SyncEngine extends EventEmitter {
     this.emit('status', this.snapshot())
   }
   async persist() { await savePrivate(this.stateFile, { root: this.root, baseline: this.baseline }) }
+  canCreate(name) {
+    return typeof this.remote.createDocument === 'function' && SYNC_DOC_RE.test(name) &&
+      !name.split('/').some(part => part.startsWith('.') || part === 'node_modules') &&
+      !Object.hasOwn(this.baseline, name) && !this.remote.files?.has(name)
+  }
+  async localAdditions() {
+    if (typeof this.remote.createDocument !== 'function') return []
+    const { entries } = await this.fs.listTree(this.root, Infinity)
+    const names = []
+    const visit = nodes => {
+      for (const entry of nodes) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+        if (entry.kind === 'dir') visit(entry.children)
+        else if (!this.remote.docs.has(entry.path) && this.canCreate(entry.path)) names.push(entry.path)
+      }
+    }
+    visit(entries)
+    return names
+  }
   async start(expectedDocs, { onProgress } = {}) {
     if (!this.stopped) return this.snapshot()
     this.files = {}
@@ -190,7 +209,7 @@ export class SyncEngine extends EventEmitter {
     } catch (e) { if (e.code !== 'ENOENT') throw e }
     this.stopped = false
     try {
-      await this.remote.connect()
+      await this.remote.connect({ allowEmpty: true })
       this.knownProjectName = typeof this.remote.projectName === 'string' ? this.remote.projectName : null
       await this.deletions.initialize()
       if (expectedDocs?.some(name => !this.remote.docs.has(name))) {
@@ -204,7 +223,7 @@ export class SyncEngine extends EventEmitter {
         })
         const changed = file => {
           const name = path.relative(this.root, file).split(path.sep).join('/')
-          if (this.remote.docs.has(name)) this.enqueue(name)
+          if (this.remote.docs.has(name) || this.canCreate(name)) this.enqueue(name)
         }
         this.watcher.on('add', changed).on('change', changed)
         this.watcher.on('unlinkDir', () => { this.nextDeletionScan = 0 })
@@ -217,8 +236,8 @@ export class SyncEngine extends EventEmitter {
         this.watcher.on('error', () => this.emit('watchError', { message: '本地文件监听异常，请停止后重启同步。' }))
         await new Promise(resolve => this.watcher.once('ready', resolve))
       }
-      const names = [...this.remote.docs.keys()]
       this.chain = this.chain.then(async () => {
+        const names = [...this.remote.docs.keys(), ...await this.localAdditions()]
         const total = names.length
         let completed = 0
         for (const name of names) {
@@ -263,7 +282,7 @@ export class SyncEngine extends EventEmitter {
     if (this.stopped) return
     this.pollTimer = setTimeout(() => {
       this.chain = this.chain.then(async () => {
-        if (this.deletions.ready && Date.now() >= this.nextDeletionScan) {
+        if (Date.now() >= this.nextDeletionScan) {
           this.nextDeletionScan = Date.now() + 12000
           await this.deletions.scan()
           if (typeof this.remote.projectName === 'string' && this.remote.projectName) {
@@ -275,6 +294,9 @@ export class SyncEngine extends EventEmitter {
             } else if (!this.knownProjectName) {
               this.knownProjectName = this.remote.projectName
             }
+          }
+          if (this.fs.isRemote) {
+            for (const name of await this.localAdditions()) await this.reconcile(name)
           }
         }
         const names = [...this.remote.docs.keys()]
@@ -316,8 +338,17 @@ export class SyncEngine extends EventEmitter {
   async reconcile(name, { remoteCheck = false } = {}) {
     if (this.stopped || this.deletions.blocked(name) || this.files[name]?.state === 'uncertain') return
     try {
-      const current = await this.remote.read(name)
+      const creating = !this.remote.docs.has(name)
+      if (creating && (remoteCheck || !this.canCreate(name) || this.files[name]?.state === 'conflict')) return
       const local = await this.fs.readTextSnapshot(this.root, name)
+      let current
+      if (creating) {
+        this.record(name, { state: 'syncing' })
+        current = await this.remote.createDocument(name, local.text)
+        if (current && current.text !== local.text) throw new SyncError('uncertain', '远端回读不一致，已暂停此文件。')
+        await this.deletions.remember(this.remote.folders ?? new Map())
+      }
+      current ??= await this.remote.read(name)
       const localHash = hash(local.text)
       const remoteHash = hash(current.text)
       const base = this.baseline[name]

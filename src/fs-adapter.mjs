@@ -421,7 +421,7 @@ done
 root=${q}
 if [ ! -d "$root" ]; then exit 2; fi
 cd -- "$root" || exit 2
-find . -mindepth 1 \\( -name '.git' -o -name 'node_modules' -o -name '.latex-sync-*' \\) -prune -o \\( -type d -printf 'D\\t%P\\n' -o -type f -printf 'F\\t%s\\t%P\\n' \\) 2>/dev/null | head -n ${maxItems + 1}
+find . -mindepth 1 \\( -name '.git' -o -name 'node_modules' -o -name '.latex-sync-*' \\) -prune -o \\( -type d -printf 'D\\t%P\\n' -o -type f -printf 'F\\t%s\\t%P\\n' \\) 2>/dev/null${maxItems === Infinity ? '' : ` | head -n ${maxItems + 1}`}
 `)
       if (res.code !== 0) return { root, entries: [], truncated: false }
       const lines = res.stdout.toString('utf8').split(/\r?\n/).filter(Boolean)

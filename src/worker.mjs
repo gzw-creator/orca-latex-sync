@@ -173,6 +173,7 @@ async function writeRemoteBinding(hostKey, patch) {
 
 export function createController(orca, { open = openSession, Login = LoginFlow, projectsFrom = listProjects, Remote = OverleafRemote, Engine = SyncEngine, pull = initializeLocal, upload = importProject, renameRemote = renameProject, workspaceRouter, localFs = createLocalFs() } = {}) {
   const runners = new Map() // hostKey -> { engine, connection, activeKey }
+  const remoteResume = new Map()
   let flow, settingsTimer
   let account = { phase: 'unknown', message: '正在检查登录状态…' }
   let projects = []
@@ -220,7 +221,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
     const runner = runners.get(fs.hostKey)
     return {
       site, customSites: [...customSites], account, projects,
-      binding: { localDir: binding.localDir || '', projectUrl: binding.projectUrl || '' },
+      binding,
       sync: runner?.engine?.snapshot() || { running: false, files: {}, progress: null },
       operation: operation ? { ...operation } : null
     }
@@ -349,7 +350,19 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
     catch (e) { await stopHost(fs.hostKey); throw e }
   }
   const actions = {
-    'app.status': (_input, fs) => snapshot(fs),
+    'app.status': async (_input, fs) => {
+      const value = await snapshot(fs)
+      if (fs.isRemote && value.binding.enabled && !runners.has(fs.hostKey) &&
+          Date.now() >= (remoteResume.get(fs.hostKey) ?? 0)) {
+        remoteResume.set(fs.hostKey, Infinity)
+        void serial(async () => {
+          if ((await getHostBinding(fs)).enabled) await start(fs)
+        }).catch(() => {}).finally(() => {
+          remoteResume.set(fs.hostKey, Date.now() + 30000)
+        })
+      }
+      return value
+    },
     'site.select': async (input, fs) => {
       let target
       try { target = normalizeSiteOrigin(input?.site) }
@@ -632,16 +645,20 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
           throw new SyncError('upload_input', '请选择要新建项目的本地目录。')
         }
         const root = fs.resolve(input.localDir)
-        await assertDirEmpty(fs, root, 'upload_input')
         const requestedName = typeof input?.name === 'string' ? input.name.trim() : ''
         if (requestedName && projects.some(item => item.name.trim().toLowerCase() === requestedName.toLowerCase())) {
           throw new SyncError('upload_input', '远端已存在同名项目，目标项目不是空文件夹。')
         }
-        const plan = fs.isRemote ? { root, files: [], bytes: 0, starter: true } : await planUpload(root, { allowEmpty: true })
+        const plan = await planUpload(root, { allowEmpty: true, fs })
+        if (plan.starter) await assertDirEmpty(fs, root, 'upload_input')
         const token = randomUUID()
         uploadPlan = { ...plan, token, hostKey: fs.hostKey }
         update({ phase: 'scanning', percent: 100, completed: 1, total: 1, determinate: true })
-        return { token, root: plan.root, name: requestedName || fs.basename(plan.root), files: ['main.tex'], bytes: 0, starter: true }
+        return {
+          token, root: plan.root, name: requestedName || fs.basename(plan.root),
+          files: plan.starter ? ['main.tex'] : plan.files.map(file => file.name),
+          bytes: plan.bytes, starter: plan.starter
+        }
       })
     },
     'project.upload': async (input, fs) => {
@@ -652,15 +669,14 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
       if (!name || name.length > 100 || /[\\/:*?"<>|\u0000-\u001f]/.test(name)) {
         throw new SyncError('upload_input', '项目名称须为 1 到 100 个字符，且不能包含文件名保留字符。')
       }
-      await assertDirEmpty(fs, plan.root, 'upload_input')
+      if (plan.starter) await assertDirEmpty(fs, plan.root, 'upload_input')
       if (projects.some(item => item.name.trim().toLowerCase() === name.toLowerCase())) {
         throw new SyncError('upload_input', '远端已存在同名项目，目标项目不是空文件夹。')
       }
       uploadPlan = null
       return runOperation('create', 'packaging', async ({ update, range }) => {
-        const zip = fs.isRemote
-          ? await buildProjectZip({ root: process.cwd(), files: [], bytes: 0, starter: true })
-          : await buildProjectZip(plan, {
+        const zip = await buildProjectZip(plan, {
+              fs,
               onProgress: event => {
                 if (event.phase === 'compressing') {
                   update({ phase: 'packaging', percent: 26, completed: event.total, total: event.total, detail: null })
@@ -687,16 +703,19 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
         try {
           await setHostBinding(fs, { enabled: false })
           await stopHost(fs.hostKey)
-          update({ phase: 'pulling', percent: 75 })
-          const connection = await open(await sessionPath())
-          let remote
-          try {
-            remote = new Remote(connection.context, project.url)
-            await pull(remote, plan.root, { skipExisting: true, onProgress: range(75, 84, 'pulling'), fs })
-          } finally { await remote?.close(); await connection.close() }
+          if (plan.starter) {
+            update({ phase: 'pulling', percent: 75 })
+            const connection = await open(await sessionPath())
+            let remote
+            try {
+              remote = new Remote(connection.context, project.url)
+              await pull(remote, plan.root, { skipExisting: true, onProgress: range(75, 84, 'pulling'), fs })
+            } finally { await remote?.close(); await connection.close() }
+          }
           await setHostBinding(fs, { projectUrl: project.url, localDir: plan.root })
           update({ phase: 'starting_sync', percent: 85, detail: null })
-          await start(fs, ['main.tex'], range(85, 98, 'starting_sync'))
+          const expectedDocs = plan.starter ? ['main.tex'] : plan.files.map(file => file.name).filter(name => SYNC_DOC_RE.test(name))
+          await start(fs, expectedDocs, range(85, 98, 'starting_sync'))
           await setHostBinding(fs, { enabled: true })
         } catch (error) {
           await stopHost(fs.hostKey)

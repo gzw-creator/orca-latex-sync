@@ -198,6 +198,9 @@ test('panel polls live operation progress and aligns the bottom progress line de
     await syncBar.waitFor()
     assert.equal(await syncBar.getAttribute('data-mode'), 'determinate')
     assert.equal(await syncBar.getAttribute('aria-valuenow'), '68')
+    const syncText = page.locator('#syncProgressText')
+    await syncText.waitFor({ state: 'visible' })
+    assert.match(await syncText.textContent(), /68%.*1\/2.*main\.tex/)
   } finally {
     await browser?.close()
     await new Promise(resolve => server.close(resolve))
