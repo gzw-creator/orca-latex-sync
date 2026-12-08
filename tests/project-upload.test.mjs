@@ -47,6 +47,7 @@ test('previews and uploads an existing LaTeX directory and starts syncing it', a
   const id = 'a'.repeat(24)
   const project = { id, name: '论文', url: 'https://latex.cstcloud.cn/project/' + id, accessLevel: 'owner' }
   let uploads = 0
+  let imported
   const files = ['main.tex', 'refs/library.bib']
   class Engine {
     async start(expectedDocs) {
@@ -58,7 +59,12 @@ test('previews and uploads an existing LaTeX directory and starts syncing it', a
   }
   const controller = createController(orca, {
     open: async () => ({ context: {}, close: async () => {} }),
-    projectsFrom: async () => [],
+    projectsFrom: async () => imported ? [imported] : [],
+    renameRemote: async (_context, url, name) => {
+      assert.equal(url, project.url)
+      assert.equal(name, project.name)
+      imported = { ...imported, name }
+    },
     Remote: class {
       async connect() { return ['main.tex'] }
       async read() { return { text: '\\documentclass{article}\n', version: 1 } }
@@ -72,6 +78,7 @@ test('previews and uploads an existing LaTeX directory and starts syncing it', a
       assert.deepEqual(Object.keys(contents), files)
       assert.equal(strFromU8(contents['main.tex']), 'Existing manuscript\n')
       assert.equal(strFromU8(contents['refs/library.bib']), '% bibliography\n')
+      imported = { ...project, name: 'Name assigned by importer' }
       return project
     }
   })
@@ -91,6 +98,9 @@ test('previews and uploads an existing LaTeX directory and starts syncing it', a
     const result = await run('upload', input)
     assert.equal(result.ok, true)
     assert.equal(result.value.project.id, id)
+    assert.equal(result.value.project.name, project.name)
+    assert.equal(imported.name, project.name)
+    assert.equal(result.value.warning, null)
     assert.equal(result.value.app.sync.running, true)
     assert.equal(result.value.app.binding.localDir, root)
     assert.equal(await readFile(path.join(root, 'main.tex'), 'utf8'), 'Existing manuscript\n')
@@ -184,16 +194,18 @@ test('a folder created from the picker can start a blank project with a local ma
   const settings = {}
   const id = 'd'.repeat(24)
   let starter
+  let imported
   const controller = createController({
     panels: { handle: (name, handler) => handlers.set(name, handler) },
     settings: { get: async () => settings, set: async (key, value) => { settings[key] = value }, onDidChange: () => ({ dispose() {} }) }
   }, {
     open: async () => ({ context: {}, close: async () => {} }),
-    projectsFrom: async () => [],
+    projectsFrom: async () => imported ? [imported] : [],
     upload: async (_context, name, zip) => {
       assert.deepEqual(Object.keys(unzipSync(zip)), ['main.tex'])
       starter = strFromU8(unzipSync(zip)['main.tex'])
-      return { id, name, url: 'https://latex.cstcloud.cn/project/' + id }
+      imported = { id, name, url: 'https://latex.cstcloud.cn/project/' + id }
+      return imported
     },
     Remote: class {
       async connect() { return ['main.tex'] }

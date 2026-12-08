@@ -5600,6 +5600,7 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
         update({ phase: "uploading", percent: 30, completed: 0, total: 0, detail: null });
         const current = await open3(await sessionPath());
         let project;
+        let nameWarning;
         try {
           project = await upload(current.context, name, zip, site, {
             onProgress: (event) => {
@@ -5608,6 +5609,19 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
               else if (event.phase === "uploaded") update({ phase: "uploading", percent: 72 });
             }
           });
+          const findImported = async () => (await projectsFrom(current.context, site)).find((item) => item.id === project.id);
+          try {
+            const imported = await findImported();
+            if (!imported) throw new Error("Imported project is missing from the site project list");
+            project = imported;
+            if (project.name !== name) {
+              await renameRemote(current.context, project.url, name);
+              project = await findImported() ?? project;
+            }
+            if (project.name !== name) throw new Error("Requested name was not confirmed by the site");
+          } catch {
+            nameWarning = "\u9879\u76EE\u5DF2\u521B\u5EFA\uFF0C\u4F46\u672A\u80FD\u786E\u8BA4\u8FDC\u7AEF\u9879\u76EE\u540D\u4E0E\u8F93\u5165\u4E00\u81F4\u3002\u8BF7\u5728\u7AD9\u70B9\u6838\u5BF9\u9879\u76EE\u540D\u3002";
+          }
         } finally {
           await current.close().catch(() => {
           });
@@ -5642,7 +5656,7 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
         const binding = await getHostBinding(fs);
         if (binding.projectUrl === project.url && binding.localDir === plan.root) await saveBinding(project, plan.root, void 0, fs.hostKey);
         update({ phase: "starting_sync", percent: 100, detail: null });
-        return { app: await snapshot(fs), project, warning: warning ?? null };
+        return { app: await snapshot(fs), project, warning: [nameWarning, warning].filter(Boolean).join(" ") || null };
       });
     },
     "sync.start": async (_input, fs) => runOperation("sync_start", "starting_sync", async ({ update, range }) => {

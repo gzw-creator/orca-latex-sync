@@ -688,6 +688,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
         update({ phase: 'uploading', percent: 30, completed: 0, total: 0, detail: null })
         const current = await open(await sessionPath())
         let project
+        let nameWarning
         try {
           project = await upload(current.context, name, zip, site, {
             onProgress: event => {
@@ -696,6 +697,19 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
               else if (event.phase === 'uploaded') update({ phase: 'uploading', percent: 72 })
             }
           })
+          const findImported = async () => (await projectsFrom(current.context, site)).find(item => item.id === project.id)
+          try {
+            const imported = await findImported()
+            if (!imported) throw new Error('Imported project is missing from the site project list')
+            project = imported
+            if (project.name !== name) {
+              await renameRemote(current.context, project.url, name)
+              project = await findImported() ?? project
+            }
+            if (project.name !== name) throw new Error('Requested name was not confirmed by the site')
+          } catch {
+            nameWarning = '项目已创建，但未能确认远端项目名与输入一致。请在站点核对项目名。'
+          }
         } finally { await current.close().catch(() => {}) }
         projects = [...projects.filter(p => p.id !== project.id), project].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
         account = { ...account, message: `已登录 · ${projects.length} 个项目` }
@@ -726,7 +740,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
         const binding = await getHostBinding(fs)
         if (binding.projectUrl === project.url && binding.localDir === plan.root) await saveBinding(project, plan.root, undefined, fs.hostKey)
         update({ phase: 'starting_sync', percent: 100, detail: null })
-        return { app: await snapshot(fs), project, warning: warning ?? null }
+        return { app: await snapshot(fs), project, warning: [nameWarning, warning].filter(Boolean).join(' ') || null }
       })
     },
     'sync.start': async (_input, fs) => runOperation('sync_start', 'starting_sync', async ({ update, range }) => {
