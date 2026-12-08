@@ -41,7 +41,7 @@ async function until(check) {
 test('uploads new nested documents both at startup and on add, then persists verified baselines', async () => {
   const f = await fixture()
   try {
-    const offline = 'tables/intro-discrepancy.tex'
+    const offline = 'tables/example.tex'
     const online = 'tables/revised.tex'
     const created = new Map()
     const read = f.remote.read.bind(f.remote)

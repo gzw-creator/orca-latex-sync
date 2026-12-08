@@ -75,7 +75,7 @@ test('creates a document under its new folder and reuses the server mapping on d
   const folderId = '2'.repeat(24)
   const docId = '3'.repeat(24)
   const root = { _id: rootId, folders: [] }
-  const name = 'tables/intro-discrepancy.tex'
+  const name = 'tables/example.tex'
   await remote.connect()
   remote.readTree = async () => ({ project: { rootFolder: [root] } })
   remote.context.request.get = async () => ({ ok: () => true, text: async () => '<meta name="ol-csrfToken" content="token">' })
@@ -98,7 +98,7 @@ test('creates a document under its new folder and reuses the server mapping on d
   assert.equal((await remote.read(name)).text, 'new text\n')
   assert.deepEqual(posts, [
     { name: 'tables', parent_folder_id: rootId },
-    { name: 'intro-discrepancy.tex', parent_folder_id: folderId }
+    { name: 'example.tex', parent_folder_id: folderId }
   ])
   await remote.close()
 })

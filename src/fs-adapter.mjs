@@ -105,10 +105,7 @@ export function createLocalFs() {
       return entries.length === 0
     },
     async listDir(requested) {
-      const preferred = process.platform === 'linux' && (await stat('/mnt/data').catch(() => null))?.isDirectory()
-        ? '/mnt/data'
-        : homedir()
-      const directory = path.resolve(requested ?? preferred)
+      const directory = path.resolve(requested ?? homedir())
       const parent = path.dirname(directory)
       let entries
       try { entries = await readdir(directory, { withFileTypes: true }) }
@@ -117,7 +114,6 @@ export function createLocalFs() {
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
         .map(entry => ({ name: entry.name, path: path.join(directory, entry.name) }))
       const places = [{ name: '主目录', path: homedir() }]
-      if (preferred !== homedir()) places.push({ name: preferred, path: preferred })
       if (process.platform === 'win32' && directory === parent) {
         const drives = await Promise.all('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(async letter => {
           const root = letter + ':\\'
@@ -374,16 +370,12 @@ if [ -z "$found" ]; then printf "EMPTY\\n"; else printf "NONEMPTY\\n"; fi
       const res = await run(`
 home_dir="$HOME"
 req=${reqPart}
-if [ -z "$req" ]; then
-  if [ -d /mnt/data ]; then target=/mnt/data; else target="$home_dir"; fi
-else
-  target="$req"
-fi
+target="$req"
+if [ -z "$target" ]; then target="$home_dir"; fi
 if [ ! -d "$target" ]; then exit 2; fi
 target=$(cd -- "$target" 2>/dev/null && pwd -P) || exit 2
 printf "DIR\\t%s\\n" "$target"
 printf "HOME\\t%s\\n" "$home_dir"
-if [ -d /mnt/data ]; then printf "MNT\\t/mnt/data\\n"; fi
 for entry in "$target"/* "$target"/.[!.]* "$target"/..?*; do
   [ -e "$entry" ] || continue
   [ -d "$entry" ] || continue
@@ -394,20 +386,18 @@ done
 `)
       if (res.code !== 0) throw Error('无法读取此远程目录，请检查访问权限或选择其他目录。')
       const lines = res.stdout.toString('utf8').split(/\r?\n/).filter(Boolean)
-      let directory = requested || '/', home = '/', hasMnt = false
+      let directory = requested || '/', home = '/'
       const names = []
       for (const line of lines) {
         const [kind, ...rest] = line.split('\t')
         const value = rest.join('\t')
         if (kind === 'DIR') directory = value
         else if (kind === 'HOME') home = value
-        else if (kind === 'MNT') hasMnt = true
         else if (kind === 'CHILD' && value) names.push(value)
       }
       names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
       const parent = path.posix.dirname(directory)
       const places = [{ name: '主目录', path: home }]
-      if (hasMnt && home !== '/mnt/data') places.push({ name: '/mnt/data', path: '/mnt/data' })
       return {
         directory,
         parent: parent === directory ? null : parent,

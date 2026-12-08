@@ -3249,8 +3249,7 @@ function createLocalFs() {
       return entries.length === 0;
     },
     async listDir(requested) {
-      const preferred = process.platform === "linux" && (await stat5("/mnt/data").catch(() => null))?.isDirectory() ? "/mnt/data" : homedir2();
-      const directory = path3.resolve(requested ?? preferred);
+      const directory = path3.resolve(requested ?? homedir2());
       const parent = path3.dirname(directory);
       let entries;
       try {
@@ -3260,7 +3259,6 @@ function createLocalFs() {
       }
       const children = entries.filter((entry) => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name, void 0, { numeric: true })).map((entry) => ({ name: entry.name, path: path3.join(directory, entry.name) }));
       const places = [{ name: "\u4E3B\u76EE\u5F55", path: homedir2() }];
-      if (preferred !== homedir2()) places.push({ name: preferred, path: preferred });
       if (process.platform === "win32" && directory === parent) {
         const drives = await Promise.all("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map(async (letter) => {
           const root = letter + ":\\";
@@ -3534,16 +3532,12 @@ if [ -z "$found" ]; then printf "EMPTY\\n"; else printf "NONEMPTY\\n"; fi
       const res = await run(`
 home_dir="$HOME"
 req=${reqPart}
-if [ -z "$req" ]; then
-  if [ -d /mnt/data ]; then target=/mnt/data; else target="$home_dir"; fi
-else
-  target="$req"
-fi
+target="$req"
+if [ -z "$target" ]; then target="$home_dir"; fi
 if [ ! -d "$target" ]; then exit 2; fi
 target=$(cd -- "$target" 2>/dev/null && pwd -P) || exit 2
 printf "DIR\\t%s\\n" "$target"
 printf "HOME\\t%s\\n" "$home_dir"
-if [ -d /mnt/data ]; then printf "MNT\\t/mnt/data\\n"; fi
 for entry in "$target"/* "$target"/.[!.]* "$target"/..?*; do
   [ -e "$entry" ] || continue
   [ -d "$entry" ] || continue
@@ -3554,20 +3548,18 @@ done
 `);
       if (res.code !== 0) throw Error("\u65E0\u6CD5\u8BFB\u53D6\u6B64\u8FDC\u7A0B\u76EE\u5F55\uFF0C\u8BF7\u68C0\u67E5\u8BBF\u95EE\u6743\u9650\u6216\u9009\u62E9\u5176\u4ED6\u76EE\u5F55\u3002");
       const lines = res.stdout.toString("utf8").split(/\r?\n/).filter(Boolean);
-      let directory = requested || "/", home = "/", hasMnt = false;
+      let directory = requested || "/", home = "/";
       const names = [];
       for (const line of lines) {
         const [kind, ...rest] = line.split("	");
         const value = rest.join("	");
         if (kind === "DIR") directory = value;
         else if (kind === "HOME") home = value;
-        else if (kind === "MNT") hasMnt = true;
         else if (kind === "CHILD" && value) names.push(value);
       }
       names.sort((a, b) => a.localeCompare(b, void 0, { numeric: true }));
       const parent = path3.posix.dirname(directory);
       const places = [{ name: "\u4E3B\u76EE\u5F55", path: home }];
-      if (hasMnt && home !== "/mnt/data") places.push({ name: "/mnt/data", path: "/mnt/data" });
       return {
         directory,
         parent: parent === directory ? null : parent,
