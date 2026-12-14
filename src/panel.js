@@ -92,6 +92,8 @@ const progressActions = {
   'project.upload': ['Transferring project files', '正在传输项目文件', 'uploadDialog', 'uploadStatus'],
   'project.renameBound': ['Renaming the project', '正在重命名项目', 'renameDialog', 'renameStatus'],
   'binding.useHistory': ['Switching binding', '正在切换绑定', 'historyDialog', 'historyStatus'],
+  'sync.forcePreview': ['Comparing project files', '正在比较项目文件', 'forceSyncDialog', 'forceSyncStatus'],
+  'sync.forceApply': ['Applying forced sync', '正在执行强制同步', 'forceSyncDialog', 'forceSyncStatus'],
   'sync.start': ['Starting sync', '正在启动同步']
 }
 const progressPhaseLabels = {
@@ -243,7 +245,8 @@ async function request(method, input) {
     drawProgress()
     startOperationPolling(task, revision)
   }
-  try { result = await window.orca.plugin.request(method, payload, { timeoutMs: 90000 }) }
+  const timeoutMs = method === 'sync.forcePreview' || method === 'sync.forceApply' ? 300000 : 90000
+  try { result = await window.orca.plugin.request(method, payload, { timeoutMs }) }
   catch (e) { throw Error(localizedMessage(e.message)) }
   finally {
     if (task && foregroundProgress === task) {
@@ -315,6 +318,7 @@ function render(value) {
   $('bindingName').textContent = boundProject?.name || tr('No project linked', '尚未绑定项目')
   $('bindingName').hidden = false
   $('renameProject').hidden = $('deleteProject').hidden = !hasBinding
+  $('forceSyncActions').hidden = !hasBinding
   $('bindingPath').textContent = currentBinding ? value.binding.localDir : ''
   $('bindingPath').hidden = !$('bindingPath').textContent
   syncProjectTree(hasBinding ? value.binding.localDir : '', value.workspace?.id || '')
@@ -869,6 +873,60 @@ async function openProjectFile(relativePath) {
   })
 }
 $('refreshFiles').onclick = () => void refreshProjectTree(true)
+let forceSyncToken
+const forceSyncDialog = $('forceSyncDialog')
+$('cancelForceSync').onclick = () => forceSyncDialog.close()
+forceSyncDialog.oncancel = event => { if (busy) event.preventDefault() }
+for (const [id, direction] of [['forcePush', 'push'], ['forcePull', 'pull']]) {
+  $(id).onclick = () => action(async () => {
+    const value = latestView
+    const project = value?.projects.find(item => item.url === value.binding.projectUrl)
+    if (!project || ($('projects').value && $('projects').value !== project.id)) {
+      throw Error(tr('Select the linked project first.', '请先选中当前已绑定的项目。'))
+    }
+    forceSyncToken = null
+    $('confirmForceSync').disabled = true
+    $('forceSyncTitle').textContent = $(id).textContent
+    $('forceSyncProject').textContent = `${project.name} · ${value.binding.localDir}`
+    $('forceSyncChanges').replaceChildren()
+    $('forceSyncStatus').textContent = tr('Comparing project files…', '正在比较项目文件…')
+    forceSyncDialog.showModal()
+    try {
+      const preview = await request('sync.forcePreview', { projectUrl: project.url, direction })
+      if (!forceSyncDialog.open) return
+      forceSyncToken = preview.token
+      const labels = { add: tr('Add', '新增'), replace: tr('Overwrite', '覆盖'), remove: tr('Remove', '删除') }
+      $('forceSyncChanges').replaceChildren(...preview.operations.map(({ action, name, kind }) => {
+        const item = document.createElement('li')
+        item.textContent = `${labels[action]} · ${name}${kind === 'dir' ? '/' : ''}`
+        return item
+      }))
+      $('forceSyncStatus').textContent = !preview.operations.length
+        ? tr('The project is already in sync.', '两端项目已一致。')
+        : direction === 'push'
+          ? tr('The listed changes apply to the remote project. Removed remote items may be permanent.', '下列变更将在远端项目执行。远端删除可能无法恢复。')
+          : tr('The listed changes apply to the local folder. Removed items are moved to recovery locations.', '下列变更将在本地执行。删除项会移到可恢复位置。')
+      $('confirmForceSync').disabled = !preview.operations.length
+    } catch (error) { $('forceSyncStatus').textContent = error.message }
+  })
+}
+$('confirmForceSync').onclick = () => action(async () => {
+  if (!forceSyncToken) return
+  $('confirmForceSync').disabled = $('cancelForceSync').disabled = true
+  const token = forceSyncToken
+  forceSyncToken = null
+  try {
+    const { app, recovery, resumed } = await request('sync.forceApply', { token })
+    forceSyncDialog.close()
+    render(app)
+    void refreshProjectTree(true)
+    const result = $('uploadResult')
+    result.textContent = resumed ? tr('Forced sync complete.', '强制同步已完成。') : tr('Forced sync complete. Two-way sync could not restart.', '强制同步已完成，双向同步未能恢复。')
+    if (recovery.length) result.textContent += ` ${tr('Recovery locations', '恢复位置')} · ${recovery.join(' · ')}`
+    result.hidden = false
+  } catch (error) { $('forceSyncStatus').textContent = error.message }
+  finally { $('cancelForceSync').disabled = false }
+})
 $('deleteProject').onclick = () => action(async () => {
   if (!latestView?.binding?.projectUrl || !latestView?.binding?.localDir) return
   const result = await request('project.deleteLocal', {
@@ -881,19 +939,46 @@ $('deleteProject').onclick = () => action(async () => {
 })
 
 let pendingDeletion
+const deletionBoxes = () => [...$('deletionFiles').querySelectorAll('input')]
+function updateDeletionSelection() {
+  $('confirmDeletion').disabled = Boolean(pendingDeletion?.files) && !deletionBoxes().some(box => box.checked)
+}
+for (const [id, checked] of [['selectDeletionFiles', true], ['clearDeletionFiles', false]]) {
+  $(id).onclick = () => {
+    for (const box of deletionBoxes()) box.checked = checked
+    updateDeletionSelection()
+  }
+}
 function renderDeletion(deletion, projectName, localDir) {
   const dialog = $('deletionDialog')
   if (!deletion) {
     pendingDeletion = null
+    $('deletionFiles').replaceChildren()
     if (dialog.open) dialog.close()
     return
   }
-  if (pendingDeletion?.id !== deletion.id) $('deletionStatus').textContent = ''
+  const changed = pendingDeletion?.id !== deletion.id
+  if (changed) $('deletionStatus').textContent = ''
   pendingDeletion = deletion
+  $('deletionFileOptions').hidden = !deletion.files
+  if (changed) $('deletionFiles').replaceChildren(...(deletion.files || []).map(file => {
+    const item = document.createElement('li')
+    const label = document.createElement('label')
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.value = file
+    box.onchange = updateDeletionSelection
+    label.append(file, box)
+    item.append(label)
+    return item
+  }))
+  updateDeletionSelection()
   const localMissing = deletion.side === 'local'
   $('deletionTarget').textContent = deletion.relative ? `${projectName} / ${deletion.relative}` : `${projectName} · ${localDir}`
   $('deletionQuestion').textContent = deletion.manual
     ? tr(`The local folder was moved to a recoverable location (${deletion.recoveryPath}). Move the remote project “${projectName}” to Trash as well?`, `本地目录已移至可恢复位置（${deletion.recoveryPath}）。是否也将远端项目「${projectName}」移入回收站？`)
+    : deletion.files
+      ? tr('Select the missing files to permanently delete from the remote project.', '请选择要从远端项目永久删除的文件。')
     : localMissing
       ? deletion.relative
         ? tr('The local folder disappeared. Permanently remove the matching folder and its contents from the remote project?', '本地文件夹已消失。是否永久删除远端项目中的同一文件夹及其内容？')
@@ -904,6 +989,7 @@ function renderDeletion(deletion, projectName, localDir) {
   $('confirmDeletion').textContent = localMissing
     ? deletion.relative ? tr('Delete remote folder', '删除远端文件夹') : tr('Move project to Trash', '将项目移入回收站')
     : tr('Move local folder', '移走本地文件夹')
+  if (deletion.files) $('confirmDeletion').textContent = tr('Delete selected remote files', '删除选中的远端文件')
   if (!dialog.open) dialog.showModal()
 }
 function resolveDeletion(decision) {
@@ -913,7 +999,9 @@ function resolveDeletion(decision) {
     $('keepDeletion').disabled = $('confirmDeletion').disabled = true
     try {
       const method = current.manual ? 'project.resolveManualDeletion' : 'sync.resolveDeletion'
-      const { app, recoveryPath, removed } = await request(method, { id: current.id, decision })
+      const input = { id: current.id, decision }
+      if (current.files) input.files = deletionBoxes().filter(box => box.checked).map(box => box.value)
+      const { app, recoveryPath, removed, files: deletedFiles, failed } = await request(method, input)
       pendingDeletion = null
       if ($('deletionDialog').open) $('deletionDialog').close()
       render(app)
@@ -925,8 +1013,15 @@ function resolveDeletion(decision) {
           ? tr(`Local folder moved to ${recoveryPath}`, `本地文件夹已移到 ${recoveryPath}`)
           : removed ? tr('Deletion applied to the other side.', '已将删除同步到另一端。') : tr('The other copy was kept.', '已保留另一端。')
       $('uploadResult').hidden = false
+      if (current.files) {
+        $('deletionFiles').replaceChildren()
+        $('uploadResult').textContent = decision === 'keep'
+          ? tr('All remote files were kept.', '已保留所有远端文件。')
+          : tr(`Deleted ${deletedFiles.length} remote files.`, `已删除 ${deletedFiles.length} 个远端文件。`)
+        if (failed?.length) $('uploadResult').textContent += tr(` Could not confirm deletion of ${failed.join(', ')}.`, ` 未能确认删除：${failed.join('、')}。`)
+      }
     } catch (error) { $('deletionStatus').textContent = error.message }
-    finally { $('keepDeletion').disabled = $('confirmDeletion').disabled = false }
+    finally { $('keepDeletion').disabled = false; updateDeletionSelection() }
   })
 }
 $('keepDeletion').onclick = () => resolveDeletion('keep')
@@ -1203,6 +1298,8 @@ function resetWorkspace() {
   $('directoryDialog').close()
   $('pullDialog').close()
   $('uploadDialog').close()
+  forceSyncDialog.close()
+  forceSyncToken = null
   $('renameDialog').close()
   $('historyDialog').close()
   $('deletionDialog').close()

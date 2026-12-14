@@ -3,7 +3,7 @@ import { createRequire as __createRequire } from 'node:module';
 const require = __createRequire(import.meta.url);
 
 // src/worker.mjs
-import path7 from "node:path";
+import path8 from "node:path";
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -277,13 +277,14 @@ var SyncError = class extends Error {
   }
 };
 var SYNC_DOC_RE = /\.(?:tex|bib|cls|sty|bst|ltx|dtx|ins|def|cfg|clo|tikz|pgf|bbx|cbx|lbx|txt|md)$/i;
+var SYNC_ASSET_RE = /\.(?:pdf|png|jpe?g|gif|svg|webp|eps|ps)$/i;
 var MAX_BINARY_BYTES = 50 * 1024 * 1024;
-function flattenTree(project) {
+function flattenTree(project, { all = false } = {}) {
   const docs = /* @__PURE__ */ new Map();
   const visit = (folder, prefix = "") => {
     for (const doc of folder.docs || []) {
       const name = prefix + doc.name;
-      if (SYNC_DOC_RE.test(name)) docs.set(name, String(doc._id));
+      if (all || SYNC_DOC_RE.test(name)) docs.set(name, String(doc._id));
     }
     for (const child of folder.folders || []) visit(child, prefix + child.name + "/");
   };
@@ -355,7 +356,7 @@ var OverleafRemote = class {
     this.rootFolderId = "";
     this.isEmpty = false;
   }
-  async connect({ allowEmpty = false } = {}) {
+  async connect({ allowEmpty = false, allDocuments = false } = {}) {
     if (!await authenticated(this.context, this.site)) throw new SyncError("login_required", "\u767B\u5F55\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
     this.page = await this.context.newPage();
     const fallback = this.site === OVERLEAF ? "?ws=fallback" : "";
@@ -365,7 +366,7 @@ var OverleafRemote = class {
     this.projectName = typeof result.project?.name === "string" ? result.project.name : null;
     const roots = Array.isArray(result.project.rootFolder) ? result.project.rootFolder : result.project.rootFolder ? [result.project.rootFolder] : [];
     this.rootFolderId = typeof roots[0]?._id === "string" ? roots[0]._id : "";
-    this.docs = flattenTree(result.project);
+    this.docs = flattenTree(result.project, { all: allDocuments });
     this.files = flattenFiles(result.project);
     this.folders = flattenFolders(result.project);
     this.isEmpty = roots.every((root) => !root?.docs?.length && !root?.fileRefs?.length && !root?.folders?.length);
@@ -432,6 +433,20 @@ var OverleafRemote = class {
   }
   async inspectFolders() {
     return flattenFolders((await this.readTree(true)).project);
+  }
+  async inspectEntries() {
+    const { project } = await this.readTree(true);
+    return { docs: flattenTree(project), files: flattenFiles(project) };
+  }
+  async refreshForceTree() {
+    const { project } = await this.readTree(true);
+    this.docs = flattenTree(project, { all: true });
+    this.files = flattenFiles(project);
+    this.folders = flattenFolders(project);
+  }
+  async removeEntry(kind, id) {
+    if (!["doc", "file"].includes(kind) || !/^[a-f\d]{24}$/i.test(id)) throw Error("Invalid remote file");
+    await this.changeStructure("delete", `/project/${this.id}/${kind}/${id}`);
   }
   async trashProject() {
     return this.changeStructure("post", `/project/${this.id}/trash`);
@@ -506,7 +521,7 @@ var OverleafRemote = class {
     if (!file || !file.folderId) throw new SyncError("unmapped_file", `\u8FDC\u7AEF\u6CA1\u6709\u5BF9\u5E94\u9644\u4EF6\u6587\u4EF6\uFF1A${name}\u3002`);
     return this.uploadFileToFolder(file.folderId, file.name, buffer);
   }
-  async createDocument(name, text) {
+  async resolveUploadTarget(name, kind) {
     const { project } = await this.readTree(true);
     const root = Array.isArray(project.rootFolder) ? project.rootFolder[0] : project.rootFolder;
     let folderId = root?._id;
@@ -514,8 +529,12 @@ var OverleafRemote = class {
     const docs = flattenTree(project);
     const files = flattenFiles(project);
     const folders = flattenFolders(project);
-    if (docs.has(name)) {
+    if (kind === "doc" && docs.has(name)) {
       this.docs.set(name, docs.get(name));
+      return null;
+    }
+    if (kind === "file" && files.has(name)) {
+      this.files.set(name, files.get(name));
       return null;
     }
     const occupied = (relative4) => docs.has(relative4) || files.has(relative4);
@@ -532,6 +551,39 @@ var OverleafRemote = class {
       folderId = existing || await this.createFolder(part, folderId);
       this.folders.set(relative3, folderId);
     }
+    return { folderId, filename };
+  }
+  async syncFile(name, buffer, expected) {
+    let target;
+    if (expected === void 0) {
+      target = await this.resolveUploadTarget(name, "file");
+      if (!target) return null;
+    } else {
+      const previous = this.files.get(name);
+      const tree = await this.inspectEntries();
+      const current = tree.files.get(name);
+      if (!current || current.id !== previous?.id || !(await this.readFile(name)).equals(expected)) {
+        throw new SyncError("conflict", `\u8FDC\u7AEF\u9644\u4EF6\u5DF2\u53D8\u5316\uFF1A${name}`);
+      }
+      target = { folderId: current.folderId, filename: current.name };
+    }
+    try {
+      await this.uploadFileToFolder(target.folderId, target.filename, buffer);
+      const tree = await this.inspectEntries();
+      const file = tree.files.get(name);
+      if (!file || file.folderId !== target.folderId) throw Error("Missing uploaded attachment");
+      this.files.set(name, file);
+      const confirmed = await this.readFile(name);
+      if (!confirmed.equals(buffer)) throw Error("Uploaded attachment verification failed");
+      return confirmed;
+    } catch {
+      throw new SyncError("uncertain", `\u8FDC\u7AEF\u9644\u4EF6\u4E0A\u4F20\u7ED3\u679C\u672A\u786E\u8BA4\uFF1A${name}`);
+    }
+  }
+  async createDocument(name, text) {
+    const target = await this.resolveUploadTarget(name, "doc");
+    if (!target) return null;
+    const { folderId, filename } = target;
     const headers = await projectRequestHeaders(this.context, this.site);
     try {
       const response = await this.context.request.post(`${this.site}/project/${this.id}/doc`, {
@@ -1521,7 +1573,7 @@ var ReaddirpStream = class extends Readable {
     this._directoryFilter = normalizeFilter(opts.directoryFilter);
     const statMethod = opts.lstat ? lstat2 : stat2;
     if (wantBigintFsStats) {
-      this._stat = (path8) => statMethod(path8, { bigint: true });
+      this._stat = (path9) => statMethod(path9, { bigint: true });
     } else {
       this._stat = statMethod;
     }
@@ -1546,8 +1598,8 @@ var ReaddirpStream = class extends Readable {
         const par = this.parent;
         const fil = par && par.files;
         if (fil && fil.length > 0) {
-          const { path: path8, depth } = par;
-          const slice = fil.splice(0, batch).map((dirent) => this._formatEntry(dirent, path8));
+          const { path: path9, depth } = par;
+          const slice = fil.splice(0, batch).map((dirent) => this._formatEntry(dirent, path9));
           const awaited = await Promise.all(slice);
           for (const entry of awaited) {
             if (!entry)
@@ -1587,20 +1639,20 @@ var ReaddirpStream = class extends Readable {
       this.reading = false;
     }
   }
-  async _exploreDir(path8, depth) {
+  async _exploreDir(path9, depth) {
     let files;
     try {
-      files = await readdir2(path8, this._rdOptions);
+      files = await readdir2(path9, this._rdOptions);
     } catch (error) {
       this._onError(error);
     }
-    return { files, depth, path: path8 };
+    return { files, depth, path: path9 };
   }
-  async _formatEntry(dirent, path8) {
+  async _formatEntry(dirent, path9) {
     let entry;
     const basename3 = this._isDirent ? dirent.name : dirent;
     try {
-      const fullPath = presolve(pjoin(path8, basename3));
+      const fullPath = presolve(pjoin(path9, basename3));
       entry = { path: prelative(this._root, fullPath), fullPath, basename: basename3 };
       entry[this._statsProp] = this._isDirent ? dirent : await this._stat(fullPath);
     } catch (err2) {
@@ -2000,16 +2052,16 @@ var delFromSet = (main, prop, item) => {
 };
 var isEmptySet = (val) => val instanceof Set ? val.size === 0 : !val;
 var FsWatchInstances = /* @__PURE__ */ new Map();
-function createFsWatchInstance(path8, options, listener, errHandler, emitRaw) {
+function createFsWatchInstance(path9, options, listener, errHandler, emitRaw) {
   const handleEvent = (rawEvent, evPath) => {
-    listener(path8);
-    emitRaw(rawEvent, evPath, { watchedPath: path8 });
-    if (evPath && path8 !== evPath) {
-      fsWatchBroadcast(sysPath.resolve(path8, evPath), KEY_LISTENERS, sysPath.join(path8, evPath));
+    listener(path9);
+    emitRaw(rawEvent, evPath, { watchedPath: path9 });
+    if (evPath && path9 !== evPath) {
+      fsWatchBroadcast(sysPath.resolve(path9, evPath), KEY_LISTENERS, sysPath.join(path9, evPath));
     }
   };
   try {
-    return fs_watch(path8, {
+    return fs_watch(path9, {
       persistent: options.persistent
     }, handleEvent);
   } catch (error) {
@@ -2025,12 +2077,12 @@ var fsWatchBroadcast = (fullPath, listenerType, val1, val2, val3) => {
     listener(val1, val2, val3);
   });
 };
-var setFsWatchListener = (path8, fullPath, options, handlers) => {
+var setFsWatchListener = (path9, fullPath, options, handlers) => {
   const { listener, errHandler, rawEmitter } = handlers;
   let cont = FsWatchInstances.get(fullPath);
   let watcher;
   if (!options.persistent) {
-    watcher = createFsWatchInstance(path8, options, listener, errHandler, rawEmitter);
+    watcher = createFsWatchInstance(path9, options, listener, errHandler, rawEmitter);
     if (!watcher)
       return;
     return watcher.close.bind(watcher);
@@ -2041,7 +2093,7 @@ var setFsWatchListener = (path8, fullPath, options, handlers) => {
     addAndConvert(cont, KEY_RAW, rawEmitter);
   } else {
     watcher = createFsWatchInstance(
-      path8,
+      path9,
       options,
       fsWatchBroadcast.bind(null, fullPath, KEY_LISTENERS),
       errHandler,
@@ -2056,7 +2108,7 @@ var setFsWatchListener = (path8, fullPath, options, handlers) => {
         cont.watcherUnusable = true;
       if (isWindows && error.code === "EPERM") {
         try {
-          const fd2 = await open2(path8, "r");
+          const fd2 = await open2(path9, "r");
           await fd2.close();
           broadcastErr(error);
         } catch (err2) {
@@ -2087,7 +2139,7 @@ var setFsWatchListener = (path8, fullPath, options, handlers) => {
   };
 };
 var FsWatchFileInstances = /* @__PURE__ */ new Map();
-var setFsWatchFileListener = (path8, fullPath, options, handlers) => {
+var setFsWatchFileListener = (path9, fullPath, options, handlers) => {
   const { listener, rawEmitter } = handlers;
   let cont = FsWatchFileInstances.get(fullPath);
   const copts = cont && cont.options;
@@ -2109,7 +2161,7 @@ var setFsWatchFileListener = (path8, fullPath, options, handlers) => {
         });
         const currmtime = curr.mtimeMs;
         if (curr.size !== prev.size || currmtime > prev.mtimeMs || currmtime === 0) {
-          foreach(cont.listeners, (listener2) => listener2(path8, curr));
+          foreach(cont.listeners, (listener2) => listener2(path9, curr));
         }
       })
     };
@@ -2137,13 +2189,13 @@ var NodeFsHandler = class {
    * @param listener on fs change
    * @returns closer for the watcher instance
    */
-  _watchWithNodeFs(path8, listener) {
+  _watchWithNodeFs(path9, listener) {
     const opts = this.fsw.options;
-    const directory = sysPath.dirname(path8);
-    const basename3 = sysPath.basename(path8);
+    const directory = sysPath.dirname(path9);
+    const basename3 = sysPath.basename(path9);
     const parent = this.fsw._getWatchedDir(directory);
     parent.add(basename3);
-    const absolutePath = sysPath.resolve(path8);
+    const absolutePath = sysPath.resolve(path9);
     const options = {
       persistent: opts.persistent
     };
@@ -2153,12 +2205,12 @@ var NodeFsHandler = class {
     if (opts.usePolling) {
       const enableBin = opts.interval !== opts.binaryInterval;
       options.interval = enableBin && isBinaryPath(basename3) ? opts.binaryInterval : opts.interval;
-      closer = setFsWatchFileListener(path8, absolutePath, options, {
+      closer = setFsWatchFileListener(path9, absolutePath, options, {
         listener,
         rawEmitter: this.fsw._emitRaw
       });
     } else {
-      closer = setFsWatchListener(path8, absolutePath, options, {
+      closer = setFsWatchListener(path9, absolutePath, options, {
         listener,
         errHandler: this._boundHandleError,
         rawEmitter: this.fsw._emitRaw
@@ -2180,7 +2232,7 @@ var NodeFsHandler = class {
     let prevStats = stats;
     if (parent.has(basename3))
       return;
-    const listener = async (path8, newStats) => {
+    const listener = async (path9, newStats) => {
       if (!this.fsw._throttle(THROTTLE_MODE_WATCH, file, 5))
         return;
       if (!newStats || newStats.mtimeMs === 0) {
@@ -2194,11 +2246,11 @@ var NodeFsHandler = class {
             this.fsw._emit(EV.CHANGE, file, newStats2);
           }
           if ((isMacos || isLinux || isFreeBSD) && prevStats.ino !== newStats2.ino) {
-            this.fsw._closeFile(path8);
+            this.fsw._closeFile(path9);
             prevStats = newStats2;
             const closer2 = this._watchWithNodeFs(file, listener);
             if (closer2)
-              this.fsw._addPathCloser(path8, closer2);
+              this.fsw._addPathCloser(path9, closer2);
           } else {
             prevStats = newStats2;
           }
@@ -2230,7 +2282,7 @@ var NodeFsHandler = class {
    * @param item basename of this item
    * @returns true if no more processing is needed for this entry.
    */
-  async _handleSymlink(entry, directory, path8, item) {
+  async _handleSymlink(entry, directory, path9, item) {
     if (this.fsw.closed) {
       return;
     }
@@ -2240,7 +2292,7 @@ var NodeFsHandler = class {
       this.fsw._incrReadyCount();
       let linkPath;
       try {
-        linkPath = await fsrealpath(path8);
+        linkPath = await fsrealpath(path9);
       } catch (e) {
         this.fsw._emitReady();
         return true;
@@ -2250,12 +2302,12 @@ var NodeFsHandler = class {
       if (dir.has(item)) {
         if (this.fsw._symlinkPaths.get(full) !== linkPath) {
           this.fsw._symlinkPaths.set(full, linkPath);
-          this.fsw._emit(EV.CHANGE, path8, entry.stats);
+          this.fsw._emit(EV.CHANGE, path9, entry.stats);
         }
       } else {
         dir.add(item);
         this.fsw._symlinkPaths.set(full, linkPath);
-        this.fsw._emit(EV.ADD, path8, entry.stats);
+        this.fsw._emit(EV.ADD, path9, entry.stats);
       }
       this.fsw._emitReady();
       return true;
@@ -2284,9 +2336,9 @@ var NodeFsHandler = class {
         return;
       }
       const item = entry.path;
-      let path8 = sysPath.join(directory, item);
+      let path9 = sysPath.join(directory, item);
       current.add(item);
-      if (entry.stats.isSymbolicLink() && await this._handleSymlink(entry, directory, path8, item)) {
+      if (entry.stats.isSymbolicLink() && await this._handleSymlink(entry, directory, path9, item)) {
         return;
       }
       if (this.fsw.closed) {
@@ -2295,8 +2347,8 @@ var NodeFsHandler = class {
       }
       if (item === target || !target && !previous.has(item)) {
         this.fsw._incrReadyCount();
-        path8 = sysPath.join(dir, sysPath.relative(dir, path8));
-        this._addToNodeFs(path8, initialAdd, wh, depth + 1);
+        path9 = sysPath.join(dir, sysPath.relative(dir, path9));
+        this._addToNodeFs(path9, initialAdd, wh, depth + 1);
       }
     }).on(EV.ERROR, this._boundHandleError);
     return new Promise((resolve3, reject) => {
@@ -2365,13 +2417,13 @@ var NodeFsHandler = class {
    * @param depth Child path actually targeted for watch
    * @param target Child path actually targeted for watch
    */
-  async _addToNodeFs(path8, initialAdd, priorWh, depth, target) {
+  async _addToNodeFs(path9, initialAdd, priorWh, depth, target) {
     const ready = this.fsw._emitReady;
-    if (this.fsw._isIgnored(path8) || this.fsw.closed) {
+    if (this.fsw._isIgnored(path9) || this.fsw.closed) {
       ready();
       return false;
     }
-    const wh = this.fsw._getWatchHelpers(path8);
+    const wh = this.fsw._getWatchHelpers(path9);
     if (priorWh) {
       wh.filterPath = (entry) => priorWh.filterPath(entry);
       wh.filterDir = (entry) => priorWh.filterDir(entry);
@@ -2387,8 +2439,8 @@ var NodeFsHandler = class {
       const follow = this.fsw.options.followSymlinks;
       let closer;
       if (stats.isDirectory()) {
-        const absPath = sysPath.resolve(path8);
-        const targetPath = follow ? await fsrealpath(path8) : path8;
+        const absPath = sysPath.resolve(path9);
+        const targetPath = follow ? await fsrealpath(path9) : path9;
         if (this.fsw.closed)
           return;
         closer = await this._handleDir(wh.watchPath, stats, initialAdd, depth, target, wh, targetPath);
@@ -2398,29 +2450,29 @@ var NodeFsHandler = class {
           this.fsw._symlinkPaths.set(absPath, targetPath);
         }
       } else if (stats.isSymbolicLink()) {
-        const targetPath = follow ? await fsrealpath(path8) : path8;
+        const targetPath = follow ? await fsrealpath(path9) : path9;
         if (this.fsw.closed)
           return;
         const parent = sysPath.dirname(wh.watchPath);
         this.fsw._getWatchedDir(parent).add(wh.watchPath);
         this.fsw._emit(EV.ADD, wh.watchPath, stats);
-        closer = await this._handleDir(parent, stats, initialAdd, depth, path8, wh, targetPath);
+        closer = await this._handleDir(parent, stats, initialAdd, depth, path9, wh, targetPath);
         if (this.fsw.closed)
           return;
         if (targetPath !== void 0) {
-          this.fsw._symlinkPaths.set(sysPath.resolve(path8), targetPath);
+          this.fsw._symlinkPaths.set(sysPath.resolve(path9), targetPath);
         }
       } else {
         closer = this._handleFile(wh.watchPath, stats, initialAdd);
       }
       ready();
       if (closer)
-        this.fsw._addPathCloser(path8, closer);
+        this.fsw._addPathCloser(path9, closer);
       return false;
     } catch (error) {
       if (this.fsw._handleError(error)) {
         ready();
-        return path8;
+        return path9;
       }
     }
   }
@@ -2463,26 +2515,26 @@ function createPattern(matcher) {
   }
   return () => false;
 }
-function normalizePath(path8) {
-  if (typeof path8 !== "string")
+function normalizePath(path9) {
+  if (typeof path9 !== "string")
     throw new Error("string expected");
-  path8 = sysPath2.normalize(path8);
-  path8 = path8.replace(/\\/g, "/");
+  path9 = sysPath2.normalize(path9);
+  path9 = path9.replace(/\\/g, "/");
   let prepend = false;
-  if (path8.startsWith("//"))
+  if (path9.startsWith("//"))
     prepend = true;
   const DOUBLE_SLASH_RE2 = /\/\//;
-  while (path8.match(DOUBLE_SLASH_RE2))
-    path8 = path8.replace(DOUBLE_SLASH_RE2, "/");
+  while (path9.match(DOUBLE_SLASH_RE2))
+    path9 = path9.replace(DOUBLE_SLASH_RE2, "/");
   if (prepend)
-    path8 = "/" + path8;
-  return path8;
+    path9 = "/" + path9;
+  return path9;
 }
 function matchPatterns(patterns, testString, stats) {
-  const path8 = normalizePath(testString);
+  const path9 = normalizePath(testString);
   for (let index = 0; index < patterns.length; index++) {
     const pattern = patterns[index];
-    if (pattern(path8, stats)) {
+    if (pattern(path9, stats)) {
       return true;
     }
   }
@@ -2522,19 +2574,19 @@ var toUnix = (string) => {
   }
   return str;
 };
-var normalizePathToUnix = (path8) => toUnix(sysPath2.normalize(toUnix(path8)));
-var normalizeIgnored = (cwd = "") => (path8) => {
-  if (typeof path8 === "string") {
-    return normalizePathToUnix(sysPath2.isAbsolute(path8) ? path8 : sysPath2.join(cwd, path8));
+var normalizePathToUnix = (path9) => toUnix(sysPath2.normalize(toUnix(path9)));
+var normalizeIgnored = (cwd = "") => (path9) => {
+  if (typeof path9 === "string") {
+    return normalizePathToUnix(sysPath2.isAbsolute(path9) ? path9 : sysPath2.join(cwd, path9));
   } else {
-    return path8;
+    return path9;
   }
 };
-var getAbsolutePath = (path8, cwd) => {
-  if (sysPath2.isAbsolute(path8)) {
-    return path8;
+var getAbsolutePath = (path9, cwd) => {
+  if (sysPath2.isAbsolute(path9)) {
+    return path9;
   }
-  return sysPath2.join(cwd, path8);
+  return sysPath2.join(cwd, path9);
 };
 var EMPTY_SET = Object.freeze(/* @__PURE__ */ new Set());
 var DirEntry = class {
@@ -2589,10 +2641,10 @@ var DirEntry = class {
 var STAT_METHOD_F = "stat";
 var STAT_METHOD_L = "lstat";
 var WatchHelper = class {
-  constructor(path8, follow, fsw) {
+  constructor(path9, follow, fsw) {
     this.fsw = fsw;
-    const watchPath = path8;
-    this.path = path8 = path8.replace(REPLACER_RE, "");
+    const watchPath = path9;
+    this.path = path9 = path9.replace(REPLACER_RE, "");
     this.watchPath = watchPath;
     this.fullWatchPath = sysPath2.resolve(watchPath);
     this.dirParts = [];
@@ -2714,20 +2766,20 @@ var FSWatcher = class extends EventEmitter {
     this._closePromise = void 0;
     let paths = unifyPaths(paths_);
     if (cwd) {
-      paths = paths.map((path8) => {
-        const absPath = getAbsolutePath(path8, cwd);
+      paths = paths.map((path9) => {
+        const absPath = getAbsolutePath(path9, cwd);
         return absPath;
       });
     }
-    paths.forEach((path8) => {
-      this._removeIgnoredPath(path8);
+    paths.forEach((path9) => {
+      this._removeIgnoredPath(path9);
     });
     this._userIgnored = void 0;
     if (!this._readyCount)
       this._readyCount = 0;
     this._readyCount += paths.length;
-    Promise.all(paths.map(async (path8) => {
-      const res = await this._nodeFsHandler._addToNodeFs(path8, !_internal, void 0, 0, _origAdd);
+    Promise.all(paths.map(async (path9) => {
+      const res = await this._nodeFsHandler._addToNodeFs(path9, !_internal, void 0, 0, _origAdd);
       if (res)
         this._emitReady();
       return res;
@@ -2749,17 +2801,17 @@ var FSWatcher = class extends EventEmitter {
       return this;
     const paths = unifyPaths(paths_);
     const { cwd } = this.options;
-    paths.forEach((path8) => {
-      if (!sysPath2.isAbsolute(path8) && !this._closers.has(path8)) {
+    paths.forEach((path9) => {
+      if (!sysPath2.isAbsolute(path9) && !this._closers.has(path9)) {
         if (cwd)
-          path8 = sysPath2.join(cwd, path8);
-        path8 = sysPath2.resolve(path8);
+          path9 = sysPath2.join(cwd, path9);
+        path9 = sysPath2.resolve(path9);
       }
-      this._closePath(path8);
-      this._addIgnoredPath(path8);
-      if (this._watched.has(path8)) {
+      this._closePath(path9);
+      this._addIgnoredPath(path9);
+      if (this._watched.has(path9)) {
         this._addIgnoredPath({
-          path: path8,
+          path: path9,
           recursive: true
         });
       }
@@ -2823,38 +2875,38 @@ var FSWatcher = class extends EventEmitter {
    * @param stats arguments to be passed with event
    * @returns the error if defined, otherwise the value of the FSWatcher instance's `closed` flag
    */
-  async _emit(event, path8, stats) {
+  async _emit(event, path9, stats) {
     if (this.closed)
       return;
     const opts = this.options;
     if (isWindows)
-      path8 = sysPath2.normalize(path8);
+      path9 = sysPath2.normalize(path9);
     if (opts.cwd)
-      path8 = sysPath2.relative(opts.cwd, path8);
-    const args = [path8];
+      path9 = sysPath2.relative(opts.cwd, path9);
+    const args = [path9];
     if (stats != null)
       args.push(stats);
     const awf = opts.awaitWriteFinish;
     let pw;
-    if (awf && (pw = this._pendingWrites.get(path8))) {
+    if (awf && (pw = this._pendingWrites.get(path9))) {
       pw.lastChange = /* @__PURE__ */ new Date();
       return this;
     }
     if (opts.atomic) {
       if (event === EVENTS.UNLINK) {
-        this._pendingUnlinks.set(path8, [event, ...args]);
+        this._pendingUnlinks.set(path9, [event, ...args]);
         setTimeout(() => {
-          this._pendingUnlinks.forEach((entry, path9) => {
+          this._pendingUnlinks.forEach((entry, path10) => {
             this.emit(...entry);
             this.emit(EVENTS.ALL, ...entry);
-            this._pendingUnlinks.delete(path9);
+            this._pendingUnlinks.delete(path10);
           });
         }, typeof opts.atomic === "number" ? opts.atomic : 100);
         return this;
       }
-      if (event === EVENTS.ADD && this._pendingUnlinks.has(path8)) {
+      if (event === EVENTS.ADD && this._pendingUnlinks.has(path9)) {
         event = EVENTS.CHANGE;
-        this._pendingUnlinks.delete(path8);
+        this._pendingUnlinks.delete(path9);
       }
     }
     if (awf && (event === EVENTS.ADD || event === EVENTS.CHANGE) && this._readyEmitted) {
@@ -2872,16 +2924,16 @@ var FSWatcher = class extends EventEmitter {
           this.emitWithAll(event, args);
         }
       };
-      this._awaitWriteFinish(path8, awf.stabilityThreshold, event, awfEmit);
+      this._awaitWriteFinish(path9, awf.stabilityThreshold, event, awfEmit);
       return this;
     }
     if (event === EVENTS.CHANGE) {
-      const isThrottled = !this._throttle(EVENTS.CHANGE, path8, 50);
+      const isThrottled = !this._throttle(EVENTS.CHANGE, path9, 50);
       if (isThrottled)
         return this;
     }
     if (opts.alwaysStat && stats === void 0 && (event === EVENTS.ADD || event === EVENTS.ADD_DIR || event === EVENTS.CHANGE)) {
-      const fullPath = opts.cwd ? sysPath2.join(opts.cwd, path8) : path8;
+      const fullPath = opts.cwd ? sysPath2.join(opts.cwd, path9) : path9;
       let stats2;
       try {
         stats2 = await stat4(fullPath);
@@ -2912,23 +2964,23 @@ var FSWatcher = class extends EventEmitter {
    * @param timeout duration of time to suppress duplicate actions
    * @returns tracking object or false if action should be suppressed
    */
-  _throttle(actionType, path8, timeout) {
+  _throttle(actionType, path9, timeout) {
     if (!this._throttled.has(actionType)) {
       this._throttled.set(actionType, /* @__PURE__ */ new Map());
     }
     const action = this._throttled.get(actionType);
     if (!action)
       throw new Error("invalid throttle");
-    const actionPath = action.get(path8);
+    const actionPath = action.get(path9);
     if (actionPath) {
       actionPath.count++;
       return false;
     }
     let timeoutObject;
     const clear = () => {
-      const item = action.get(path8);
+      const item = action.get(path9);
       const count = item ? item.count : 0;
-      action.delete(path8);
+      action.delete(path9);
       clearTimeout(timeoutObject);
       if (item)
         clearTimeout(item.timeoutObject);
@@ -2936,7 +2988,7 @@ var FSWatcher = class extends EventEmitter {
     };
     timeoutObject = setTimeout(clear, timeout);
     const thr = { timeoutObject, clear, count: 0 };
-    action.set(path8, thr);
+    action.set(path9, thr);
     return thr;
   }
   _incrReadyCount() {
@@ -2950,44 +3002,44 @@ var FSWatcher = class extends EventEmitter {
    * @param event
    * @param awfEmit Callback to be called when ready for event to be emitted.
    */
-  _awaitWriteFinish(path8, threshold, event, awfEmit) {
+  _awaitWriteFinish(path9, threshold, event, awfEmit) {
     const awf = this.options.awaitWriteFinish;
     if (typeof awf !== "object")
       return;
     const pollInterval = awf.pollInterval;
     let timeoutHandler;
-    let fullPath = path8;
-    if (this.options.cwd && !sysPath2.isAbsolute(path8)) {
-      fullPath = sysPath2.join(this.options.cwd, path8);
+    let fullPath = path9;
+    if (this.options.cwd && !sysPath2.isAbsolute(path9)) {
+      fullPath = sysPath2.join(this.options.cwd, path9);
     }
     const now = /* @__PURE__ */ new Date();
     const writes = this._pendingWrites;
     function awaitWriteFinishFn(prevStat) {
       statcb(fullPath, (err2, curStat) => {
-        if (err2 || !writes.has(path8)) {
+        if (err2 || !writes.has(path9)) {
           if (err2 && err2.code !== "ENOENT")
             awfEmit(err2);
           return;
         }
         const now2 = Number(/* @__PURE__ */ new Date());
         if (prevStat && curStat.size !== prevStat.size) {
-          writes.get(path8).lastChange = now2;
+          writes.get(path9).lastChange = now2;
         }
-        const pw = writes.get(path8);
+        const pw = writes.get(path9);
         const df = now2 - pw.lastChange;
         if (df >= threshold) {
-          writes.delete(path8);
+          writes.delete(path9);
           awfEmit(void 0, curStat);
         } else {
           timeoutHandler = setTimeout(awaitWriteFinishFn, pollInterval, curStat);
         }
       });
     }
-    if (!writes.has(path8)) {
-      writes.set(path8, {
+    if (!writes.has(path9)) {
+      writes.set(path9, {
         lastChange: now,
         cancelWait: () => {
-          writes.delete(path8);
+          writes.delete(path9);
           clearTimeout(timeoutHandler);
           return event;
         }
@@ -2998,8 +3050,8 @@ var FSWatcher = class extends EventEmitter {
   /**
    * Determines whether user has asked to ignore this path.
    */
-  _isIgnored(path8, stats) {
-    if (this.options.atomic && DOT_RE.test(path8))
+  _isIgnored(path9, stats) {
+    if (this.options.atomic && DOT_RE.test(path9))
       return true;
     if (!this._userIgnored) {
       const { cwd } = this.options;
@@ -3009,17 +3061,17 @@ var FSWatcher = class extends EventEmitter {
       const list = [...ignoredPaths.map(normalizeIgnored(cwd)), ...ignored];
       this._userIgnored = anymatch(list, void 0);
     }
-    return this._userIgnored(path8, stats);
+    return this._userIgnored(path9, stats);
   }
-  _isntIgnored(path8, stat7) {
-    return !this._isIgnored(path8, stat7);
+  _isntIgnored(path9, stat7) {
+    return !this._isIgnored(path9, stat7);
   }
   /**
    * Provides a set of common helpers and properties relating to symlink handling.
    * @param path file or directory pattern being watched
    */
-  _getWatchHelpers(path8) {
-    return new WatchHelper(path8, this.options.followSymlinks, this);
+  _getWatchHelpers(path9) {
+    return new WatchHelper(path9, this.options.followSymlinks, this);
   }
   // Directory helpers
   // -----------------
@@ -3051,63 +3103,63 @@ var FSWatcher = class extends EventEmitter {
    * @param item      base path of item/directory
    */
   _remove(directory, item, isDirectory) {
-    const path8 = sysPath2.join(directory, item);
-    const fullPath = sysPath2.resolve(path8);
-    isDirectory = isDirectory != null ? isDirectory : this._watched.has(path8) || this._watched.has(fullPath);
-    if (!this._throttle("remove", path8, 100))
+    const path9 = sysPath2.join(directory, item);
+    const fullPath = sysPath2.resolve(path9);
+    isDirectory = isDirectory != null ? isDirectory : this._watched.has(path9) || this._watched.has(fullPath);
+    if (!this._throttle("remove", path9, 100))
       return;
     if (!isDirectory && this._watched.size === 1) {
       this.add(directory, item, true);
     }
-    const wp = this._getWatchedDir(path8);
+    const wp = this._getWatchedDir(path9);
     const nestedDirectoryChildren = wp.getChildren();
-    nestedDirectoryChildren.forEach((nested) => this._remove(path8, nested));
+    nestedDirectoryChildren.forEach((nested) => this._remove(path9, nested));
     const parent = this._getWatchedDir(directory);
     const wasTracked = parent.has(item);
     parent.remove(item);
     if (this._symlinkPaths.has(fullPath)) {
       this._symlinkPaths.delete(fullPath);
     }
-    let relPath = path8;
+    let relPath = path9;
     if (this.options.cwd)
-      relPath = sysPath2.relative(this.options.cwd, path8);
+      relPath = sysPath2.relative(this.options.cwd, path9);
     if (this.options.awaitWriteFinish && this._pendingWrites.has(relPath)) {
       const event = this._pendingWrites.get(relPath).cancelWait();
       if (event === EVENTS.ADD)
         return;
     }
-    this._watched.delete(path8);
+    this._watched.delete(path9);
     this._watched.delete(fullPath);
     const eventName = isDirectory ? EVENTS.UNLINK_DIR : EVENTS.UNLINK;
-    if (wasTracked && !this._isIgnored(path8))
-      this._emit(eventName, path8);
-    this._closePath(path8);
+    if (wasTracked && !this._isIgnored(path9))
+      this._emit(eventName, path9);
+    this._closePath(path9);
   }
   /**
    * Closes all watchers for a path
    */
-  _closePath(path8) {
-    this._closeFile(path8);
-    const dir = sysPath2.dirname(path8);
-    this._getWatchedDir(dir).remove(sysPath2.basename(path8));
+  _closePath(path9) {
+    this._closeFile(path9);
+    const dir = sysPath2.dirname(path9);
+    this._getWatchedDir(dir).remove(sysPath2.basename(path9));
   }
   /**
    * Closes only file-specific watchers
    */
-  _closeFile(path8) {
-    const closers = this._closers.get(path8);
+  _closeFile(path9) {
+    const closers = this._closers.get(path9);
     if (!closers)
       return;
     closers.forEach((closer) => closer());
-    this._closers.delete(path8);
+    this._closers.delete(path9);
   }
-  _addPathCloser(path8, closer) {
+  _addPathCloser(path9, closer) {
     if (!closer)
       return;
-    let list = this._closers.get(path8);
+    let list = this._closers.get(path9);
     if (!list) {
       list = [];
-      this._closers.set(path8, list);
+      this._closers.set(path9, list);
     }
     list.push(closer);
   }
@@ -3268,13 +3320,14 @@ function createLocalFs() {
       }
       return { directory, parent: parent === directory ? null : parent, children, places };
     },
-    async listTree(root, maxItems = 1e3) {
+    async listTree(root, maxItems = 1e3, { strict = false } = {}) {
       const budget = { count: 0, truncated: false };
       const walk = async (dir, prefix = "") => {
         let entries;
         try {
           entries = await readdir4(dir, { withFileTypes: true });
-        } catch {
+        } catch (error) {
+          if (strict) throw error;
           return [];
         }
         const dirs = [];
@@ -3567,7 +3620,7 @@ done
         places
       };
     },
-    async listTree(root, maxItems = 1e3) {
+    async listTree(root, maxItems = 1e3, { strict = false } = {}) {
       const q = shQuote(path3.posix.resolve(root));
       const res = await run(`
 root=${q}
@@ -3575,8 +3628,14 @@ if [ ! -d "$root" ]; then exit 2; fi
 cd -- "$root" || exit 2
 find . -mindepth 1 \\( -name '.git' -o -name 'node_modules' -o -name '.latex-sync-*' \\) -prune -o \\( -type d -printf 'D\\t%P\\n' -o -type f -printf 'F\\t%s\\t%P\\n' \\) 2>/dev/null${maxItems === Infinity ? "" : ` | head -n ${maxItems + 1}`}
 `);
-      if (res.code !== 0) return { root, entries: [], truncated: false };
+      if (res.code !== 0) {
+        if (strict) throw new SyncError("invalid_file", "\u65E0\u6CD5\u5B8C\u6574\u626B\u63CF\u5DE5\u4F5C\u533A\u76EE\u5F55\u3002");
+        return { root, entries: [], truncated: false };
+      }
       const lines = res.stdout.toString("utf8").split(/\r?\n/).filter(Boolean);
+      if (strict && lines.some((line) => !/^(?:D\t[^\t]+|F\t\d+\t[^\t]+)$/.test(line))) {
+        throw new SyncError("invalid_file", "\u76EE\u5F55\u5305\u542B\u65E0\u6CD5\u5B89\u5168\u8BC6\u522B\u7684\u8DEF\u5F84\u3002");
+      }
       const truncated = lines.length > maxItems;
       const sliced = lines.slice(0, maxItems);
       const rootNode = { children: /* @__PURE__ */ new Map() };
@@ -3776,6 +3835,7 @@ var DeletionSync = class {
     this.remote = remote;
     this.fs = fs;
     this.folders = /* @__PURE__ */ new Map();
+    this.entries = /* @__PURE__ */ new Map();
     this.suppressed = /* @__PURE__ */ new Map();
     this.pending = null;
     this.ready = false;
@@ -3786,6 +3846,9 @@ var DeletionSync = class {
     if (typeof this.remote.lifecycle !== "function") return;
     this.rootIdentity = await this.fs.folderIdentity(this.root);
     await this.remember(this.remote.folders ?? /* @__PURE__ */ new Map());
+    for (const name of this.remote.files?.keys() ?? []) {
+      if (await this.filePresent(name)) this.rememberFile(name);
+    }
     this.ready = true;
   }
   async remember(folders) {
@@ -3797,7 +3860,26 @@ var DeletionSync = class {
   }
   blocked(name) {
     if (this.remoteUnavailable || this.pending?.relative === "") return true;
-    return [this.pending?.relative, ...this.suppressed.keys()].some((relative3) => relative3 && name.startsWith(relative3 + "/"));
+    if (this.pending?.files?.some((file) => file.relative === name)) return true;
+    return [this.pending?.relative, ...this.suppressed.keys()].some((relative3) => relative3 && (name === relative3 || name.startsWith(relative3 + "/")));
+  }
+  async filePresent(name) {
+    try {
+      const info = await this.fs.lstat(this.fs.resolveFile(this.root, name));
+      return info.isFile && !info.isSymbolicLink;
+    } catch (error) {
+      return error.code === "ENOENT" ? null : false;
+    }
+  }
+  rememberFile(name) {
+    if (typeof this.remote.inspectEntries !== "function" || typeof this.remote.removeEntry !== "function") return;
+    const doc = this.remote.docs?.get(name);
+    const id = doc ?? this.remote.files?.get(name)?.id;
+    if (id) this.entries.set(name, { id, kind: doc ? "doc" : "file" });
+  }
+  async missingFile(name) {
+    const parent = name.slice(0, name.lastIndexOf("/") + 1).replace(/\/$/, "");
+    return (!parent || await this.fs.childIdentity(this.root, parent)) && await this.filePresent(name) === null;
   }
   async scan() {
     if (!this.ready) return;
@@ -3849,6 +3931,31 @@ var DeletionSync = class {
         break;
       }
     }
+    if (!candidate) {
+      const files = [];
+      const scanned = this.fs.isRemote && this.fs.scanDocs ? await this.fs.scanDocs(this.root, [...this.entries.keys()]) : null;
+      let tree;
+      for (const [name, entry] of this.entries) {
+        if (scanned?.get(name)?.state === "file") {
+          this.suppressed.delete(name);
+          continue;
+        }
+        if (!await this.missingFile(name)) {
+          if (await this.filePresent(name)) this.suppressed.delete(name);
+          continue;
+        }
+        if (this.suppressed.has(name)) continue;
+        tree ??= await this.remote.inspectEntries();
+        const id = entry.kind === "doc" ? tree.docs.get(name) : tree.files.get(name)?.id;
+        if (id === entry.id) {
+          files.push({ relative: name, remoteId: id, kind: entry.kind });
+        }
+      }
+      if (files.length) {
+        const previous = this.pending;
+        candidate = JSON.stringify(previous?.files) === JSON.stringify(files) ? previous : { id: randomUUID2(), side: "local", files };
+      }
+    }
     this.pending = candidate;
     await this.remember(folders);
   }
@@ -3857,9 +3964,43 @@ var DeletionSync = class {
     if (previous?.relative === relative3 && previous.side === side && previous.identity === identity && previous.remoteId === remoteId) return previous;
     return { id: randomUUID2(), relative: relative3, side, identity, remoteId };
   }
-  async resolve(id, remove) {
+  async resolveFiles(expected, remove, selected) {
+    const chosen = new Set(remove && Array.isArray(selected) ? selected : []);
+    if (remove && (!chosen.size || [...chosen].some((name) => !expected.files.some((file) => file.relative === name)))) {
+      throw Error("Select files from the current deletion list.");
+    }
+    const targets = expected.files.filter((file) => chosen.has(file.relative));
+    if (remove) {
+      await this.scan();
+      if (this.pending?.id !== expected.id) throw Error("The deletion changed or could not be verified. Check both sides and try again.");
+    }
+    for (const file of expected.files) {
+      if (!chosen.has(file.relative)) this.suppressed.set(file.relative, true);
+    }
+    const files = [];
+    const failed = [];
+    for (const file of targets) {
+      const { relative: relative3, kind, remoteId } = file;
+      try {
+        if (!await this.missingFile(relative3)) throw Error("The local file is no longer missing.");
+        await this.remote.removeEntry(kind, remoteId);
+        const tree = await this.remote.inspectEntries();
+        if (tree.docs.has(relative3) || tree.files.has(relative3)) throw Error("The remote file deletion could not be verified.");
+        this.remote.docs?.delete(relative3);
+        this.remote.files?.delete(relative3);
+        this.entries.delete(relative3);
+        files.push(relative3);
+      } catch {
+        failed.push(relative3);
+      }
+    }
+    this.pending = null;
+    return { root: false, removed: files.length > 0, recoveryPath: null, files, failed };
+  }
+  async resolve(id, remove, selected) {
     const expected = this.pending;
     if (!expected || expected.id !== id) throw Error("This deletion request is no longer current.");
+    if (expected.files) return this.resolveFiles(expected, remove, selected);
     if (!remove) {
       this.pending = null;
       if (expected.relative) this.suppressed.set(expected.relative, true);
@@ -4022,14 +4163,26 @@ var SyncEngine = class extends EventEmitter2 {
       root: this.root,
       files: { ...this.files },
       progress: this.computeProgress(),
-      deletion: pending ? { id: pending.id, relative: pending.relative, side: pending.side } : null,
+      deletion: pending ? {
+        id: pending.id,
+        side: pending.side,
+        ...pending.files ? { files: pending.files.map((file) => file.relative) } : { relative: pending.relative }
+      } : null,
       deletionCheckPaused: !this.stopped && this.deletions.remoteUnavailable
     };
   }
-  resolveDeletion(id, remove) {
-    const decision = this.chain.then(() => {
+  resolveDeletion(id, remove, selected) {
+    const decision = this.chain.then(async () => {
       if (this.stopped) throw Error("Sync is stopped.");
-      return this.deletions.resolve(id, remove);
+      const result = await this.deletions.resolve(id, remove, selected);
+      if (result.files?.length) {
+        for (const file of result.files) {
+          delete this.baseline[file];
+          delete this.files[file];
+        }
+        await this.persist();
+      }
+      return result;
     });
     this.chain = decision.catch(() => {
     });
@@ -4049,11 +4202,18 @@ var SyncEngine = class extends EventEmitter2 {
   async persist() {
     await savePrivate(this.stateFile, { root: this.root, baseline: this.baseline });
   }
+  isAsset(name) {
+    return !this.remote.docs.has(name) && SYNC_ASSET_RE.test(name) && typeof this.remote.syncFile === "function";
+  }
+  mappedNames() {
+    const assets = [...this.remote.files?.keys() ?? []].filter((name) => this.isAsset(name));
+    return [...this.remote.docs.keys(), ...assets];
+  }
   canCreate(name) {
-    return typeof this.remote.createDocument === "function" && SYNC_DOC_RE.test(name) && !name.split("/").some((part) => part.startsWith(".") || part === "node_modules") && !Object.hasOwn(this.baseline, name) && !this.remote.files?.has(name);
+    return (this.isAsset(name) || typeof this.remote.createDocument === "function" && SYNC_DOC_RE.test(name)) && !name.split("/").some((part) => part.startsWith(".") || part === "node_modules") && !Object.hasOwn(this.baseline, name) && !this.remote.files?.has(name);
   }
   async localAdditions() {
-    if (typeof this.remote.createDocument !== "function") return [];
+    if (typeof this.remote.createDocument !== "function" && typeof this.remote.syncFile !== "function") return [];
     const { entries } = await this.fs.listTree(this.root, Infinity);
     const names = [];
     const visit = (nodes) => {
@@ -4087,6 +4247,9 @@ var SyncEngine = class extends EventEmitter2 {
       await this.remote.connect({ allowEmpty: true });
       this.knownProjectName = typeof this.remote.projectName === "string" ? this.remote.projectName : null;
       await this.deletions.initialize();
+      for (const name of this.mappedNames()) {
+        if (Object.hasOwn(this.baseline, name)) this.deletions.rememberFile(name);
+      }
       if (expectedDocs?.some((name) => !this.remote.docs.has(name))) {
         throw new SyncError("import_documents", "\u5BFC\u5165\u540E\u7684 TeX \u8DEF\u5F84\u4E0E\u672C\u5730\u4E0D\u4E00\u81F4\u3002");
       }
@@ -4100,13 +4263,14 @@ var SyncEngine = class extends EventEmitter2 {
         });
         const changed = (file) => {
           const name = path4.relative(this.root, file).split(path4.sep).join("/");
-          if (this.remote.docs.has(name) || this.canCreate(name)) this.enqueue(name);
+          if (this.remote.docs.has(name) || this.isAsset(name) && this.remote.files.has(name) || this.canCreate(name)) this.enqueue(name);
         };
         this.watcher.on("add", changed).on("change", changed);
         this.watcher.on("unlinkDir", () => {
           this.nextDeletionScan = 0;
         });
         this.watcher.on("unlink", (file) => {
+          this.nextDeletionScan = 0;
           const name = path4.relative(this.root, file).split(path4.sep).join("/");
           if (this.remote.docs.has(name) && !["conflict", "uncertain"].includes(this.files[name]?.state)) {
             this.record(name, { state: "local_deleted", message: "\u672C\u5730\u5DF2\u5220\u9664\uFF0C\u672A\u5220\u9664\u8FDC\u7AEF\u6587\u4EF6\u3002" });
@@ -4116,7 +4280,7 @@ var SyncEngine = class extends EventEmitter2 {
         await new Promise((resolve3) => this.watcher.once("ready", resolve3));
       }
       this.chain = this.chain.then(async () => {
-        const names = [...this.remote.docs.keys(), ...await this.localAdditions()];
+        const names = [...this.mappedNames(), ...await this.localAdditions()];
         const total = names.length;
         let completed = 0;
         for (const name of names) {
@@ -4182,7 +4346,7 @@ var SyncEngine = class extends EventEmitter2 {
             for (const name of await this.localAdditions()) await this.reconcile(name);
           }
         }
-        const names = [...this.remote.docs.keys()];
+        const names = this.mappedNames();
         const changedRemoteLocal = /* @__PURE__ */ new Set();
         if (this.fs.isRemote && typeof this.fs.scanDocs === "function" && names.length) {
           const scanned = await this.fs.scanDocs(this.root, names).catch(() => null);
@@ -4206,9 +4370,10 @@ var SyncEngine = class extends EventEmitter2 {
           if (this.stopped) break;
           await this.reconcile(name, { remoteCheck: false });
         }
-        const count = Math.min(5, names.length);
+        const docs = [...this.remote.docs.keys()];
+        const count = Math.min(5, docs.length);
         for (let index = 0; index < count && !this.stopped; index++) {
-          const name = names[this.pollIndex % names.length];
+          const name = docs[this.pollIndex % docs.length];
           this.pollIndex++;
           if (!this.pending.has(name) && !changedRemoteLocal.has(name)) {
             await this.reconcile(name, { remoteCheck: true });
@@ -4222,19 +4387,22 @@ var SyncEngine = class extends EventEmitter2 {
   async reconcile(name, { remoteCheck = false } = {}) {
     if (this.stopped || this.deletions.blocked(name) || this.files[name]?.state === "uncertain") return;
     try {
-      const creating = !this.remote.docs.has(name);
+      const asset = this.isAsset(name);
+      const creating = asset ? !this.remote.files.has(name) : !this.remote.docs.has(name);
       if (creating && (remoteCheck || !this.canCreate(name) || this.files[name]?.state === "conflict")) return;
-      const local = await this.fs.readTextSnapshot(this.root, name);
+      const local = asset ? await this.fs.readBinary(this.root, name) : await this.fs.readTextSnapshot(this.root, name);
+      const value = asset ? local.buffer : local.text;
       let current;
       if (creating) {
         this.record(name, { state: "syncing" });
-        current = await this.remote.createDocument(name, local.text);
-        if (current && current.text !== local.text) throw new SyncError("uncertain", "\u8FDC\u7AEF\u56DE\u8BFB\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u6682\u505C\u6B64\u6587\u4EF6\u3002");
+        current = asset ? await this.remote.syncFile(name, value) : await this.remote.createDocument(name, value);
+        if (current && hash(asset ? current : current.text) !== hash(value)) throw new SyncError("uncertain", "\u8FDC\u7AEF\u56DE\u8BFB\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u6682\u505C\u6B64\u6587\u4EF6\u3002");
         await this.deletions.remember(this.remote.folders ?? /* @__PURE__ */ new Map());
       }
-      current ??= await this.remote.read(name);
-      const localHash = hash(local.text);
-      const remoteHash = hash(current.text);
+      current ??= asset ? await this.remote.readFile(name) : await this.remote.read(name);
+      this.deletions.rememberFile(name);
+      const localHash = hash(value);
+      const remoteHash = hash(asset ? current : current.text);
       const base = this.baseline[name];
       let next = localHash;
       if (localHash !== remoteHash) {
@@ -4244,13 +4412,14 @@ var SyncEngine = class extends EventEmitter2 {
         }
         if (localHash === base) {
           this.record(name, { state: "pulling" });
-          await this.fs.replaceText(this.root, name, local, current.text);
+          if (asset) await this.fs.replaceBinary(this.root, name, local, current);
+          else await this.fs.replaceText(this.root, name, local, current.text);
           next = remoteHash;
         } else {
           if (remoteCheck) return;
           this.record(name, { state: "syncing" });
-          const confirmed = await this.remote.write(name, local.text, current);
-          if (confirmed.text !== local.text) throw new SyncError("uncertain", "\u8FDC\u7AEF\u56DE\u8BFB\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u6682\u505C\u6B64\u6587\u4EF6\u3002");
+          const confirmed = asset ? await this.remote.syncFile(name, value, current) : await this.remote.write(name, value, current);
+          if (hash(asset ? confirmed : confirmed.text) !== localHash) throw new SyncError("uncertain", "\u8FDC\u7AEF\u56DE\u8BFB\u4E0D\u4E00\u81F4\uFF0C\u5DF2\u6682\u505C\u6B64\u6587\u4EF6\u3002");
         }
       }
       if (base !== next) {
@@ -4731,8 +4900,135 @@ function createWorkspaceRouter(orca, options = {}) {
   };
 }
 
-// src/binding-history.mjs
+// src/force-sync.mjs
 import path6 from "node:path";
+var excluded = (name) => name.split("/").some((part) => /^(?:\.git|node_modules|Thumbs\.db|desktop\.ini)$/i.test(part) || part.startsWith(".latex-sync-"));
+async function planForceSync(fs, root, remote, direction, onProgress) {
+  const identity = await fs.folderIdentity(root);
+  if (!identity || root === fs.dirname(root)) throw new SyncError("force_root", "\u8BF7\u9009\u62E9\u6709\u6548\u7684\u9879\u76EE\u76EE\u5F55\u3002");
+  const local = /* @__PURE__ */ new Map();
+  const online = /* @__PURE__ */ new Map();
+  const add = (map, name, entry) => {
+    fs.resolveFile(root, validateRelative(name));
+    if (!excluded(name)) map.set(name, entry);
+  };
+  const visit = (entries) => {
+    for (const entry of entries) {
+      add(local, entry.path, { kind: entry.kind });
+      if (entry.kind === "dir") visit(entry.children);
+    }
+  };
+  const listing = await fs.listTree(root, Infinity, { strict: true });
+  visit(listing.entries);
+  for (const [name, id] of remote.folders) add(online, name, { kind: "dir", id });
+  for (const [name, id] of remote.docs) add(online, name, { kind: "doc", id });
+  for (const [name, file] of remote.files) add(online, name, { kind: "file", id: file.id });
+  const reads = [
+    ...[...local].filter(([, entry]) => entry.kind !== "dir").map(([name, entry]) => ({ name, entry, isLocal: true })),
+    ...[...online].filter(([, entry]) => entry.kind !== "dir").map(([name, entry]) => ({ name, entry, isLocal: false }))
+  ];
+  const batchSize = 4;
+  for (let index = 0; index < reads.length; index += batchSize) {
+    const batch = reads.slice(index, index + batchSize);
+    onProgress?.({ completed: index, total: reads.length, detail: batch[0].name });
+    const results = await Promise.allSettled(batch.map(async ({ name, entry, isLocal }) => {
+      if (isLocal) {
+        const remoteKind = online.get(name)?.kind;
+        entry.kind = remoteKind === "doc" || remoteKind !== "file" && SYNC_DOC_RE.test(name) ? "doc" : "file";
+        entry.hash = hash(entry.kind === "doc" ? (await fs.readTextSnapshot(root, name)).text : (await fs.readBinary(root, name)).buffer);
+      } else {
+        entry.hash = hash(entry.kind === "doc" ? (await remote.read(name)).text : await remote.readFile(name));
+      }
+    }));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+  }
+  const [source, target] = direction === "push" ? [local, online] : [online, local];
+  const removes = [...target.keys()].filter((name) => !source.has(name) || source.get(name).kind === "dir" !== (target.get(name).kind === "dir")).sort();
+  const deletions = removes.filter((name) => !removes.some((parent) => name.startsWith(parent + "/"))).map((name) => ({ action: "remove", name, kind: target.get(name).kind }));
+  if (direction === "push") {
+    const excludedRemote = [...remote.folders.keys(), ...remote.docs.keys(), ...remote.files.keys()].filter(excluded);
+    if (deletions.some((item) => item.kind === "dir" && excludedRemote.some((name) => name.startsWith(item.name + "/")))) {
+      throw new SyncError("force_protected", "\u5F85\u5220\u9664\u7684\u8FDC\u7AEF\u76EE\u5F55\u542B\u6709\u53D7\u4FDD\u62A4\u7684\u6587\u4EF6\uFF0C\u65E0\u6CD5\u5F3A\u5236\u540C\u6B65\u8BE5\u76EE\u5F55\u3002");
+    }
+  }
+  const operations = deletions.filter((item) => source.has(item.name));
+  for (const name of [...source.keys()].sort()) {
+    const entry = source.get(name);
+    const previous = target.get(name);
+    if (entry.kind === "dir" ? previous?.kind === "dir" : previous?.hash === entry.hash) continue;
+    operations.push({ action: previous && previous.kind !== "dir" && entry.kind !== "dir" ? "replace" : "add", name, kind: entry.kind });
+  }
+  operations.push(...deletions.filter((item) => !source.has(item.name)));
+  const fingerprint = JSON.stringify([identity, [...local].sort(), [...online].sort()]);
+  return { operations, fingerprint, local, online };
+}
+async function applyForceSync(fs, root, remote, direction, plan, onProgress) {
+  const recovery = [];
+  const stale = () => new SyncError("force_changed", "\u540C\u6B65\u5185\u5BB9\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002");
+  for (const [index, { action, name, kind }] of plan.operations.entries()) {
+    onProgress(index, plan.operations.length, name);
+    const targetPath = fs.resolveFile(root, name);
+    const local = plan.local.get(name);
+    const online = plan.online.get(name);
+    if (action === "remove") {
+      if (direction === "push") {
+        if (kind === "dir") {
+          await remote.removeFolder(online.id);
+          for (const map of [remote.folders, remote.docs, remote.files]) {
+            for (const key of map.keys()) if (key === name || key.startsWith(name + "/")) map.delete(key);
+          }
+        } else {
+          await remote.removeEntry(kind, online.id);
+          remote.docs.delete(name);
+          remote.files.delete(name);
+        }
+      } else {
+        recovery.push(await fs.quarantine(targetPath));
+      }
+      continue;
+    }
+    if (kind === "dir") {
+      if (direction === "pull") await fs.mkdir(targetPath);
+      else {
+        const parent = path6.posix.dirname(name);
+        const id = await remote.createFolder(path6.posix.basename(name), parent === "." ? remote.rootFolderId : remote.folders.get(parent));
+        remote.folders.set(name, id);
+      }
+      continue;
+    }
+    const document2 = kind === "doc";
+    if (direction === "push") {
+      const value = document2 ? (await fs.readTextSnapshot(root, name)).text : (await fs.readBinary(root, name)).buffer;
+      if (hash(value) !== local.hash) throw stale();
+      if (action === "add") {
+        const result = document2 ? await remote.createDocument(name, value) : await remote.syncFile(name, value);
+        if (result === null) throw stale();
+      } else {
+        const current = document2 ? await remote.read(name) : await remote.readFile(name);
+        if (hash(document2 ? current.text : current) !== online.hash) throw stale();
+        if (document2) await remote.write(name, value, current);
+        else await remote.syncFile(name, value, current);
+      }
+    } else {
+      const value = document2 ? (await remote.read(name)).text : await remote.readFile(name);
+      if (hash(value) !== online.hash) throw stale();
+      if (action === "add") {
+        if (document2) await fs.writeText(root, name, value, { exclusive: true });
+        else await fs.writeBinary(root, name, value, { exclusive: true });
+      } else {
+        const current = document2 ? await fs.readTextSnapshot(root, name) : await fs.readBinary(root, name);
+        if (hash(document2 ? current.text : current.buffer) !== local.hash) throw stale();
+        if (document2) await fs.replaceText(root, name, current, value);
+        else await fs.replaceBinary(root, name, current, value);
+      }
+    }
+  }
+  return recovery;
+}
+
+// src/binding-history.mjs
+import path7 from "node:path";
 import { readFile as readFile5, readdir as readdir5, stat as stat6 } from "node:fs/promises";
 var maxEntries = 100;
 var defaultLocalFs2 = createLocalFs();
@@ -4743,20 +5039,20 @@ function bindingStateFile(projectUrl, root, hostKey = "local") {
 ${bindingId}
 ${root}` : `${bindingId}
 ${root}`;
-  return path6.join(stateDir(), "bindings", hash(key) + ".json");
+  return path7.join(stateDir(), "bindings", hash(key) + ".json");
 }
 function entryId(url, localDir, hostKey = "local") {
   const isRemote = hostKey && hostKey !== "local";
-  const directory = isRemote ? path6.posix.resolve(localDir) : path6.resolve(localDir);
+  const directory = isRemote ? path7.posix.resolve(localDir) : path7.resolve(localDir);
   const normalizedDir = !isRemote && process.platform === "win32" ? directory.toLowerCase() : directory;
   return hash((isRemote ? `${hostKey}
 ` : "") + url.replace(/\/$/, "") + "\n" + normalizedDir);
 }
 async function readHistory() {
   try {
-    const value = JSON.parse(await readFile5(path6.join(stateDir(), "binding-history.json"), "utf8"));
+    const value = JSON.parse(await readFile5(path7.join(stateDir(), "binding-history.json"), "utf8"));
     if (!Array.isArray(value)) return [];
-    return value.filter((item) => typeof item?.projectUrl === "string" && typeof item.localDir === "string" && (path6.isAbsolute(item.localDir) || path6.posix.isAbsolute(item.localDir)) && typeof item.name === "string" && Number.isFinite(item.usedAt));
+    return value.filter((item) => typeof item?.projectUrl === "string" && typeof item.localDir === "string" && (path7.isAbsolute(item.localDir) || path7.posix.isAbsolute(item.localDir)) && typeof item.name === "string" && Number.isFinite(item.usedAt));
   } catch (error) {
     if (error.code === "ENOENT") return [];
     throw error;
@@ -4772,16 +5068,16 @@ async function persist(entries) {
     unique.push(entry);
     if (unique.length >= maxEntries) break;
   }
-  await savePrivate(path6.join(stateDir(), "binding-history.json"), unique);
+  await savePrivate(path7.join(stateDir(), "binding-history.json"), unique);
   return unique;
 }
 async function rememberBinding(project, localDir, previousDir, hostKey = "local") {
   const isRemote = hostKey && hostKey !== "local";
-  const validPath = typeof localDir === "string" && (isRemote ? path6.posix.isAbsolute(localDir) : path6.isAbsolute(localDir));
+  const validPath = typeof localDir === "string" && (isRemote ? path7.posix.isAbsolute(localDir) : path7.isAbsolute(localDir));
   if (!project || !validPath) return;
   const history = await readHistory();
   const previous = previousDir ? entryId(project.url, previousDir, hostKey) : null;
-  const resolved = isRemote ? path6.posix.resolve(localDir) : path6.resolve(localDir);
+  const resolved = isRemote ? path7.posix.resolve(localDir) : path7.resolve(localDir);
   const entry = {
     projectUrl: project.url,
     localDir: resolved,
@@ -4793,7 +5089,7 @@ async function rememberBinding(project, localDir, previousDir, hostKey = "local"
 }
 async function forgetBinding(projectUrl, localDir, hostKey = "local") {
   const isRemote = hostKey && hostKey !== "local";
-  const validPath = typeof localDir === "string" && (isRemote ? path6.posix.isAbsolute(localDir) : path6.isAbsolute(localDir));
+  const validPath = typeof localDir === "string" && (isRemote ? path7.posix.isAbsolute(localDir) : path7.isAbsolute(localDir));
   if (typeof projectUrl !== "string" || !validPath) return;
   const history = await readHistory();
   const target = entryId(projectUrl, localDir, hostKey);
@@ -4817,7 +5113,7 @@ async function pruneBindings(site, projects, fs = defaultLocalFs2) {
   return history.length - kept.length;
 }
 async function recoverHistory(projects) {
-  const directory = path6.join(stateDir(), "bindings");
+  const directory = path7.join(stateDir(), "bindings");
   const filenames = await readdir5(directory).catch((error) => {
     if (error.code !== "ENOENT") throw error;
     return [];
@@ -4825,11 +5121,11 @@ async function recoverHistory(projects) {
   const recovered = [];
   for (const filename of filenames) {
     if (!/^[a-f\d]{64}\.json$/.test(filename)) continue;
-    const file = path6.join(directory, filename);
+    const file = path7.join(directory, filename);
     try {
       const { root } = JSON.parse(await readFile5(file, "utf8"));
-      if (typeof root !== "string" || !path6.isAbsolute(root)) continue;
-      const project = projects.find((item) => path6.basename(bindingStateFile(item.url, root)) === filename);
+      if (typeof root !== "string" || !path7.isAbsolute(root)) continue;
+      const project = projects.find((item) => path7.basename(bindingStateFile(item.url, root)) === filename);
       if (!project || !(await stat6(root)).isDirectory()) continue;
       recovered.push({ projectUrl: project.url, localDir: root, name: project.name, usedAt: (await stat6(file)).mtimeMs });
     } catch {
@@ -4875,7 +5171,7 @@ async function listBindings(site, projects, settings, fs = defaultLocalFs2) {
 var dispose;
 var execFileAsync = promisify(execFile);
 async function resolveOrcaCli() {
-  const bundled = path7.join(path7.dirname(process.execPath), "resources", "bin", process.platform === "win32" ? "orca.exe" : "orca");
+  const bundled = path8.join(path8.dirname(process.execPath), "resources", "bin", process.platform === "win32" ? "orca.exe" : "orca");
   try {
     await access(bundled);
     return bundled;
@@ -4927,7 +5223,7 @@ async function waitForMatchingWorkspaces(orca, fullPath, attempts = 6, delayMs =
 async function registerLocalFolderInOrca(orca, folderPath) {
   const cli = await resolveOrcaCli();
   const { ELECTRON_RUN_AS_NODE: _ignored, ...cleanEnv } = process.env;
-  await execFileAsync(cli, ["repo", "add", "--path", path7.resolve(folderPath), "--kind", "folder", "--json"], {
+  await execFileAsync(cli, ["repo", "add", "--path", path8.resolve(folderPath), "--kind", "folder", "--json"], {
     env: cleanEnv,
     timeout: 15e3,
     windowsHide: true
@@ -4963,7 +5259,7 @@ async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspace, is
   }
   let outcome = matches.length ? await tryOpenMatches(matches) : {};
   if (outcome.workspaceId) return outcome;
-  if (!isRemote && boundRoot && path7.isAbsolute(boundRoot)) {
+  if (!isRemote && boundRoot && path8.isAbsolute(boundRoot)) {
     try {
       await registerLocalFolderInOrca(orca, boundRoot);
       matches = await waitForMatchingWorkspaces(orca, fullPath);
@@ -4993,7 +5289,7 @@ async function openInOrcaEditor(orca, fullPath, boundRoot, fallbackWorkspace, is
 }
 async function readRemoteBindings() {
   try {
-    const data = JSON.parse(await readFile6(path7.join(stateDir(), "host-bindings.json"), "utf8"));
+    const data = JSON.parse(await readFile6(path8.join(stateDir(), "host-bindings.json"), "utf8"));
     return data && typeof data === "object" && !Array.isArray(data) ? data : {};
   } catch (error) {
     if (error.code === "ENOENT") return {};
@@ -5003,7 +5299,7 @@ async function readRemoteBindings() {
 async function writeRemoteBinding(hostKey, patch) {
   const all = await readRemoteBindings();
   all[hostKey] = { ...all[hostKey] || { localDir: "", projectUrl: "", enabled: false }, ...patch };
-  await savePrivate(path7.join(stateDir(), "host-bindings.json"), all);
+  await savePrivate(path8.join(stateDir(), "host-bindings.json"), all);
   return all[hostKey];
 }
 function createController(orca, { open: open3 = openSession, Login = LoginFlow, projectsFrom = listProjects, Remote = OverleafRemote, Engine = SyncEngine, pull = initializeLocal, upload = importProject, renameRemote = renameProject, workspaceRouter, localFs = createLocalFs() } = {}) {
@@ -5014,6 +5310,7 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
   let projects = [];
   let customSites = [];
   let uploadPlan;
+  let forcePreview;
   let operation = null;
   let manualDeletion = null;
   let site = SITE;
@@ -5659,6 +5956,75 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
         return { app: await snapshot(fs), project, warning: [nameWarning, warning].filter(Boolean).join(" ") || null };
       });
     },
+    "sync.forcePreview": async (input, fs, workspace) => {
+      forcePreview = null;
+      const binding = await getHostBinding(fs);
+      if (!["push", "pull"].includes(input?.direction) || !binding.localDir || !binding.projectUrl || binding.projectUrl !== input.projectUrl || new URL(binding.projectUrl).origin !== site) {
+        throw new SyncError("force_input", "\u8BF7\u5148\u9009\u4E2D\u5E76\u7ED1\u5B9A\u8981\u5F3A\u5236\u540C\u6B65\u7684\u9879\u76EE\u3002");
+      }
+      return runOperation("force_preview", "scanning", async ({ range }) => {
+        const connection = await open3(await sessionPath());
+        const remote = new Remote(connection.context, binding.projectUrl);
+        try {
+          await remote.connect({ allowEmpty: true, allDocuments: true });
+          const plan = await planForceSync(fs, binding.localDir, remote, input.direction, range(10, 98, "scanning"));
+          const token = randomUUID4();
+          forcePreview = { token, host: fs.hostKey, workspace: workspace?.id, binding, site, direction: input.direction, fingerprint: plan.fingerprint };
+          return { token, operations: plan.operations };
+        } finally {
+          await remote.close().finally(() => connection.close());
+        }
+      });
+    },
+    "sync.forceApply": async (input, fs, workspace) => {
+      const preview = forcePreview;
+      const binding = await getHostBinding(fs);
+      if (!preview || input?.token !== preview.token || preview.host !== fs.hostKey || preview.workspace !== workspace?.id || preview.site !== site || JSON.stringify(preview.binding) !== JSON.stringify(binding)) {
+        throw new SyncError("force_input", "\u9879\u76EE\u7ED1\u5B9A\u5DF2\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002");
+      }
+      forcePreview = null;
+      return runOperation("force", "scanning", async ({ update, range }) => {
+        const connection = await open3(await sessionPath());
+        const remote = new Remote(connection.context, binding.projectUrl);
+        let recovery;
+        let applied = 0;
+        try {
+          await remote.connect({ allowEmpty: true, allDocuments: true });
+          await stopHost(fs.hostKey);
+          const plan = await planForceSync(fs, binding.localDir, remote, preview.direction, range(8, 35, "scanning"));
+          if (plan.fingerprint !== preview.fingerprint) throw new SyncError("force_changed", "\u9884\u89C8\u540E\u6587\u4EF6\u53D1\u751F\u53D8\u5316\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002");
+          await setHostBinding(fs, { enabled: false });
+          recovery = await applyForceSync(fs, binding.localDir, remote, preview.direction, plan, (completed, total, detail) => {
+            applied = completed + 1;
+            update({ phase: preview.direction === "pull" ? "pulling" : "uploading", completed, total, percent: 35 + Math.round(completed / total * 45), detail });
+          });
+          update({ phase: "verifying", percent: 80, completed: 0, total: 0, detail: null });
+          await remote.refreshForceTree();
+          const verified = await planForceSync(fs, binding.localDir, remote, preview.direction, range(80, 94, "verifying"));
+          if (verified.operations.length) throw new SyncError("force_changed", "\u6267\u884C\u540E\u4E24\u7AEF\u4ECD\u6709\u5DEE\u5F02\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8\u3002");
+          await savePrivate(bindingStateFile(binding.projectUrl, binding.localDir, fs.hostKey), { root: fs.resolve(binding.localDir), baseline: {} });
+        } catch (error) {
+          if (!applied && binding.enabled) await start(fs).catch(() => {
+          });
+          if (applied) throw new SyncError("force_failed", `\u5F3A\u5236\u540C\u6B65\u5728\u7B2C ${applied} \u9879\u4E2D\u65AD\u3002\u5148\u524D\u7684\u6539\u52A8\u53EF\u80FD\u5DF2\u751F\u6548\uFF0C\u81EA\u52A8\u540C\u6B65\u5DF2\u6682\u505C\u3002\u8BF7\u6838\u5BF9\u540E\u91CD\u65B0\u9884\u89C8\u3002`);
+          throw error;
+        } finally {
+          await remote.close().finally(() => connection.close());
+        }
+        let resumed = !binding.enabled;
+        if (binding.enabled) {
+          try {
+            update({ phase: "starting_sync", percent: 95, completed: 0, total: 0, detail: null });
+            await start(fs, void 0, range(95, 99, "starting_sync"));
+            await setHostBinding(fs, { enabled: true });
+            resumed = true;
+          } catch {
+            await stopHost(fs.hostKey);
+          }
+        }
+        return { app: await snapshot(fs), recovery, resumed };
+      });
+    },
     "sync.start": async (_input, fs) => runOperation("sync_start", "starting_sync", async ({ update, range }) => {
       await start(fs, void 0, range(10, 96, "starting_sync"));
       await setHostBinding(fs, { enabled: true });
@@ -5678,7 +6044,7 @@ function createController(orca, { open: open3 = openSession, Login = LoginFlow, 
       let result;
       const binding = await getHostBinding(fs);
       try {
-        result = await runner.engine.resolveDeletion(input.id, input.decision === "remove");
+        result = await runner.engine.resolveDeletion(input.id, input.decision === "remove", input.files);
       } catch (error) {
         throw new SyncError("delete_decision", error.message);
       }

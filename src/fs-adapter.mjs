@@ -123,12 +123,12 @@ export function createLocalFs() {
       }
       return { directory, parent: parent === directory ? null : parent, children, places }
     },
-    async listTree(root, maxItems = 1000) {
+    async listTree(root, maxItems = 1000, { strict = false } = {}) {
       const budget = { count: 0, truncated: false }
       const walk = async (dir, prefix = '') => {
         let entries
         try { entries = await readdir(dir, { withFileTypes: true }) }
-        catch { return [] }
+        catch (error) { if (strict) throw error; return [] }
         const dirs = []
         const files = []
         for (const entry of entries) {
@@ -405,7 +405,7 @@ done
         places
       }
     },
-    async listTree(root, maxItems = 1000) {
+    async listTree(root, maxItems = 1000, { strict = false } = {}) {
       const q = shQuote(path.posix.resolve(root))
       const res = await run(`
 root=${q}
@@ -413,8 +413,14 @@ if [ ! -d "$root" ]; then exit 2; fi
 cd -- "$root" || exit 2
 find . -mindepth 1 \\( -name '.git' -o -name 'node_modules' -o -name '.latex-sync-*' \\) -prune -o \\( -type d -printf 'D\\t%P\\n' -o -type f -printf 'F\\t%s\\t%P\\n' \\) 2>/dev/null${maxItems === Infinity ? '' : ` | head -n ${maxItems + 1}`}
 `)
-      if (res.code !== 0) return { root, entries: [], truncated: false }
+      if (res.code !== 0) {
+        if (strict) throw new SyncError('invalid_file', '无法完整扫描工作区目录。')
+        return { root, entries: [], truncated: false }
+      }
       const lines = res.stdout.toString('utf8').split(/\r?\n/).filter(Boolean)
+      if (strict && lines.some(line => !/^(?:D\t[^\t]+|F\t\d+\t[^\t]+)$/.test(line))) {
+        throw new SyncError('invalid_file', '目录包含无法安全识别的路径。')
+      }
       const truncated = lines.length > maxItems
       const sliced = lines.slice(0, maxItems)
       const rootNode = { children: new Map() }

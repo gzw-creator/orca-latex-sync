@@ -121,14 +121,14 @@ test('pull and upload cover tex, bib, cls and pdf files with unified progress co
     })
     try {
       await controller.bootstrap()
-      // Non-empty local dir must be rejected for Pull and New
+      // Pull requires an empty destination, while New can import this directory.
       const pullRejected = await handlers.get('project.bind')({ projectId: id, localDir: dir, overwrite: true })
       assert.equal(pullRejected.ok, false)
       assert.match(pullRejected.error, /不是空文件夹/)
 
-      const createRejected = await handlers.get('project.uploadPreview')({ localDir: dir, name: 'Fresh', allowEmpty: true })
-      assert.equal(createRejected.ok, false)
-      assert.match(createRejected.error, /不是空文件夹/)
+      const preview = await handlers.get('project.uploadPreview')({ localDir: dir, name: 'Fresh', allowEmpty: true })
+      assert.equal(preview.ok, true)
+      assert.ok(preview.value.files.includes('figures/chart.pdf'))
     } finally { await controller.dispose() }
   } finally { await rm(dir, { recursive: true, force: true }) }
 })

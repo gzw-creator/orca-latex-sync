@@ -38,6 +38,34 @@ async function until(check) {
   throw Error('Timed out waiting for filesystem sync')
 }
 
+test('uploads an offline PDF and a new image, then syncs verified PDF edits', async () => {
+  const f = await fixture()
+  try {
+    await f.engine.stop()
+    const assets = new Map()
+    f.remote.files = new Map()
+    f.remote.readFile = async name => assets.get(name)
+    f.remote.syncFile = async (name, buffer, expected) => {
+      assert.deepEqual(expected, assets.get(name))
+      assets.set(name, buffer)
+      f.remote.files.set(name, {})
+      return buffer
+    }
+    const pdf = path.join(f.root, 'figure.pdf')
+    await writeFile(pdf, 'first PDF')
+    await f.engine.start()
+    assert.equal(assets.get('figure.pdf')?.toString(), 'first PDF')
+    await writeFile(path.join(f.root, 'diagram.png'), Buffer.from([137, 80, 78, 71]))
+    await until(() => f.engine.snapshot().files['diagram.png']?.state === 'synced')
+    assert.deepEqual(assets.get('diagram.png'), Buffer.from([137, 80, 78, 71]))
+    await writeFile(pdf, 'updated PDF')
+    await until(() => assets.get('figure.pdf')?.toString() === 'updated PDF' &&
+      f.engine.snapshot().files['figure.pdf']?.state === 'synced')
+    const { baseline } = JSON.parse(await readFile(f.engine.stateFile, 'utf8'))
+    assert.equal(baseline['figure.pdf'], hash('updated PDF'))
+  } finally { await f.close() }
+})
+
 test('uploads new nested documents both at startup and on add, then persists verified baselines', async () => {
   const f = await fixture()
   try {

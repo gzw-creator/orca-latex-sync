@@ -4,6 +4,7 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtemp, mkdir, rename, rm, stat, writeFile, readFile } from 'node:fs/promises'
 import { DeletionSync } from '../src/deletion-sync.mjs'
+import { SyncEngine } from '../src/sync.mjs'
 import { projectLifecycle } from '../src/projects.mjs'
 
 async function fixture() {
@@ -89,4 +90,54 @@ test('project lifecycle requires an explicit trash record', async () => {
   assert.equal(await projectLifecycle(context, 'https://www.overleaf.com', id), 'unknown')
   context.request.post = async () => ({ ok: () => true, json: async () => ({ projects: [{ id, trashed: true }], totalSize: 1 }) })
   assert.equal(await projectLifecycle(context, 'https://www.overleaf.com', id), 'trashed')
+})
+
+test('local file deletions are listed together and only selected files are removed', async () => {
+  const f = await fixture()
+  try {
+    const names = ['chapters/intro.tex', 'chapters/refs.bib']
+    await writeFile(path.join(f.root, names[1]), 'refs')
+    f.remote.docs = new Map(names.map((name, index) => [name, String(index)]))
+    const remoteDocs = new Map(f.remote.docs)
+    f.remote.inspectEntries = async () => ({ docs: remoteDocs, files: new Map() })
+    f.remote.removeEntry = async (kind, id) => {
+      assert.equal(kind, 'doc')
+      f.deletions.push(id)
+      remoteDocs.delete(names[Number(id)])
+    }
+    for (const name of names) {
+      f.monitor.rememberFile(name)
+      await rm(path.join(f.root, name))
+    }
+    await f.monitor.scan()
+    assert.deepEqual(f.deletions, [])
+    assert.deepEqual(f.monitor.pending.files.map(file => file.relative), names)
+    await assert.rejects(f.monitor.resolve(f.monitor.pending.id, true, []), /Select files/)
+    assert.deepEqual((await f.monitor.resolve(f.monitor.pending.id, true, [names[0]])).files, [names[0]])
+    await f.monitor.scan()
+    assert.equal(f.monitor.pending, null)
+    assert.ok(remoteDocs.has(names[1]))
+    await writeFile(path.join(f.root, names[1]), 'restored')
+    await f.monitor.scan()
+    await rm(path.join(f.root, names[1]))
+    await f.monitor.scan()
+    await writeFile(path.join(f.root, names[1]), 'restored')
+    await assert.rejects(f.monitor.resolve(f.monitor.pending.id, true, [names[1]]), /could not be verified/)
+    assert.deepEqual(f.deletions, ['0'])
+  } finally { await rm(f.parent, { recursive: true, force: true }) }
+})
+
+test('status exposes JSON-compatible project, folder and file deletion prompts', () => {
+  const engine = new SyncEngine({ root: tmpdir(), remote: {}, stateFile: 'unused.json' })
+  engine.stopped = false
+  for (const [pending, expected] of [
+    [{ relative: '' }, { relative: '' }],
+    [{ relative: 'figures' }, { relative: 'figures' }],
+    [{ files: [{ relative: 'figures/example.pdf', remoteId: 'internal' }] }, { files: ['figures/example.pdf'] }]
+  ]) {
+    engine.deletions.pending = { id: 'candidate', side: 'local', ...pending }
+    const status = engine.snapshot()
+    assert.deepEqual(status, JSON.parse(JSON.stringify(status)))
+    assert.deepEqual(status.deletion, { id: 'candidate', side: 'local', ...expected })
+  }
 })

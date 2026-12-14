@@ -10,6 +10,7 @@ import { SyncEngine, initializeLocal } from './sync.mjs'
 import { LoginFlow } from './login-flow.mjs'
 import { listProjects, renameProject } from './projects.mjs'
 import { createWorkspaceRouter } from './workspace-routing.mjs'
+import { planForceSync, applyForceSync } from './force-sync.mjs'
 import { bindingStateFile, forgetBinding, listBindings, pruneBindings, rememberBinding } from './binding-history.mjs'
 import { createLocalFs } from './fs-adapter.mjs'
 
@@ -179,6 +180,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
   let projects = []
   let customSites = []
   let uploadPlan
+  let forcePreview
   let operation = null
   let manualDeletion = null
   let site = SITE
@@ -743,6 +745,70 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
         return { app: await snapshot(fs), project, warning: [nameWarning, warning].filter(Boolean).join(' ') || null }
       })
     },
+    'sync.forcePreview': async (input, fs, workspace) => {
+      forcePreview = null
+      const binding = await getHostBinding(fs)
+      if (!['push', 'pull'].includes(input?.direction) || !binding.localDir || !binding.projectUrl ||
+          binding.projectUrl !== input.projectUrl || new URL(binding.projectUrl).origin !== site) {
+        throw new SyncError('force_input', '请先选中并绑定要强制同步的项目。')
+      }
+      return runOperation('force_preview', 'scanning', async ({ range }) => {
+        const connection = await open(await sessionPath())
+        const remote = new Remote(connection.context, binding.projectUrl)
+        try {
+          await remote.connect({ allowEmpty: true, allDocuments: true })
+          const plan = await planForceSync(fs, binding.localDir, remote, input.direction, range(10, 98, 'scanning'))
+          const token = randomUUID()
+          forcePreview = { token, host: fs.hostKey, workspace: workspace?.id, binding, site, direction: input.direction, fingerprint: plan.fingerprint }
+          return { token, operations: plan.operations }
+        } finally { await remote.close().finally(() => connection.close()) }
+      })
+    },
+    'sync.forceApply': async (input, fs, workspace) => {
+      const preview = forcePreview
+      const binding = await getHostBinding(fs)
+      if (!preview || input?.token !== preview.token || preview.host !== fs.hostKey || preview.workspace !== workspace?.id ||
+          preview.site !== site || JSON.stringify(preview.binding) !== JSON.stringify(binding)) {
+        throw new SyncError('force_input', '项目绑定已变化，请重新预览。')
+      }
+      forcePreview = null
+      return runOperation('force', 'scanning', async ({ update, range }) => {
+        const connection = await open(await sessionPath())
+        const remote = new Remote(connection.context, binding.projectUrl)
+        let recovery
+        let applied = 0
+        try {
+          await remote.connect({ allowEmpty: true, allDocuments: true })
+          await stopHost(fs.hostKey)
+          const plan = await planForceSync(fs, binding.localDir, remote, preview.direction, range(8, 35, 'scanning'))
+          if (plan.fingerprint !== preview.fingerprint) throw new SyncError('force_changed', '预览后文件发生变化，请重新预览。')
+          await setHostBinding(fs, { enabled: false })
+          recovery = await applyForceSync(fs, binding.localDir, remote, preview.direction, plan, (completed, total, detail) => {
+            applied = completed + 1
+            update({ phase: preview.direction === 'pull' ? 'pulling' : 'uploading', completed, total, percent: 35 + Math.round(completed / total * 45), detail })
+          })
+          update({ phase: 'verifying', percent: 80, completed: 0, total: 0, detail: null })
+          await remote.refreshForceTree()
+          const verified = await planForceSync(fs, binding.localDir, remote, preview.direction, range(80, 94, 'verifying'))
+          if (verified.operations.length) throw new SyncError('force_changed', '执行后两端仍有差异，请重新预览。')
+          await savePrivate(bindingStateFile(binding.projectUrl, binding.localDir, fs.hostKey), { root: fs.resolve(binding.localDir), baseline: {} })
+        } catch (error) {
+          if (!applied && binding.enabled) await start(fs).catch(() => {})
+          if (applied) throw new SyncError('force_failed', `强制同步在第 ${applied} 项中断。先前的改动可能已生效，自动同步已暂停。请核对后重新预览。`)
+          throw error
+        } finally { await remote.close().finally(() => connection.close()) }
+        let resumed = !binding.enabled
+        if (binding.enabled) {
+          try {
+            update({ phase: 'starting_sync', percent: 95, completed: 0, total: 0, detail: null })
+            await start(fs, undefined, range(95, 99, 'starting_sync'))
+            await setHostBinding(fs, { enabled: true })
+            resumed = true
+          } catch { await stopHost(fs.hostKey) }
+        }
+        return { app: await snapshot(fs), recovery, resumed }
+      })
+    },
     'sync.start': async (_input, fs) => runOperation('sync_start', 'starting_sync', async ({ update, range }) => {
       await start(fs, undefined, range(10, 96, 'starting_sync'))
       await setHostBinding(fs, { enabled: true })
@@ -757,7 +823,7 @@ export function createController(orca, { open = openSession, Login = LoginFlow, 
       }
       let result
       const binding = await getHostBinding(fs)
-      try { result = await runner.engine.resolveDeletion(input.id, input.decision === 'remove') }
+      try { result = await runner.engine.resolveDeletion(input.id, input.decision === 'remove', input.files) }
       catch (error) { throw new SyncError('delete_decision', error.message) }
       if (result.root) {
         await setHostBinding(fs, { enabled: false })

@@ -7,14 +7,15 @@ export class SyncError extends Error {
 }
 
 export const SYNC_DOC_RE = /\.(?:tex|bib|cls|sty|bst|ltx|dtx|ins|def|cfg|clo|tikz|pgf|bbx|cbx|lbx|txt|md)$/i
+export const SYNC_ASSET_RE = /\.(?:pdf|png|jpe?g|gif|svg|webp|eps|ps)$/i
 const MAX_BINARY_BYTES = 50 * 1024 * 1024
 
-export function flattenTree(project) {
+export function flattenTree(project, { all = false } = {}) {
   const docs = new Map()
   const visit = (folder, prefix = '') => {
     for (const doc of folder.docs || []) {
       const name = prefix + doc.name
-      if (SYNC_DOC_RE.test(name)) docs.set(name, String(doc._id))
+      if (all || SYNC_DOC_RE.test(name)) docs.set(name, String(doc._id))
     }
     for (const child of folder.folders || []) visit(child, prefix + child.name + '/')
   }
@@ -80,7 +81,7 @@ function flattenFolders(project) {
 /** Uses the site's shipped Socket.IO client and its native document version/OT protocol. */
 export class OverleafRemote {
   constructor(context, url) { this.context = context; this.id = projectId(url); this.site = new URL(url).origin; this.page = null; this.docs = new Map(); this.files = new Map(); this.folders = new Map(); this.projectName = null; this.rootFolderId = ''; this.isEmpty = false }
-  async connect({ allowEmpty = false } = {}) {
+  async connect({ allowEmpty = false, allDocuments = false } = {}) {
     if (!await authenticated(this.context, this.site)) throw new SyncError('login_required', '登录已失效，请重新登录。')
     this.page = await this.context.newPage()
     const fallback = this.site === OVERLEAF ? '?ws=fallback' : ''
@@ -90,7 +91,7 @@ export class OverleafRemote {
     this.projectName = typeof result.project?.name === 'string' ? result.project.name : null
     const roots = Array.isArray(result.project.rootFolder) ? result.project.rootFolder : result.project.rootFolder ? [result.project.rootFolder] : []
     this.rootFolderId = typeof roots[0]?._id === 'string' ? roots[0]._id : ''
-    this.docs = flattenTree(result.project)
+    this.docs = flattenTree(result.project, { all: allDocuments })
     this.files = flattenFiles(result.project)
     this.folders = flattenFolders(result.project)
     this.isEmpty = roots.every(root => !(root?.docs?.length) && !(root?.fileRefs?.length) && !(root?.folders?.length))
@@ -143,6 +144,20 @@ export class OverleafRemote {
     return status
   }
   async inspectFolders() { return flattenFolders((await this.readTree(true)).project) }
+  async inspectEntries() {
+    const { project } = await this.readTree(true)
+    return { docs: flattenTree(project), files: flattenFiles(project) }
+  }
+  async refreshForceTree() {
+    const { project } = await this.readTree(true)
+    this.docs = flattenTree(project, { all: true })
+    this.files = flattenFiles(project)
+    this.folders = flattenFolders(project)
+  }
+  async removeEntry(kind, id) {
+    if (!['doc', 'file'].includes(kind) || !/^[a-f\d]{24}$/i.test(id)) throw Error('Invalid remote file')
+    await this.changeStructure('delete', `/project/${this.id}/${kind}/${id}`)
+  }
   async trashProject() { return this.changeStructure('post', `/project/${this.id}/trash`) }
   async removeFolder(id) {
     if (!/^[a-f\d]{24}$/i.test(id)) throw Error('Invalid folder ID')
@@ -212,7 +227,7 @@ export class OverleafRemote {
     if (!file || !file.folderId) throw new SyncError('unmapped_file', `远端没有对应附件文件：${name}。`)
     return this.uploadFileToFolder(file.folderId, file.name, buffer)
   }
-  async createDocument(name, text) {
+  async resolveUploadTarget(name, kind) {
     const { project } = await this.readTree(true)
     const root = Array.isArray(project.rootFolder) ? project.rootFolder[0] : project.rootFolder
     let folderId = root?._id
@@ -220,8 +235,12 @@ export class OverleafRemote {
     const docs = flattenTree(project)
     const files = flattenFiles(project)
     const folders = flattenFolders(project)
-    if (docs.has(name)) {
+    if (kind === 'doc' && docs.has(name)) {
       this.docs.set(name, docs.get(name))
+      return null
+    }
+    if (kind === 'file' && files.has(name)) {
+      this.files.set(name, files.get(name))
       return null
     }
     const occupied = relative => docs.has(relative) || files.has(relative)
@@ -238,7 +257,41 @@ export class OverleafRemote {
       folderId = existing || await this.createFolder(part, folderId)
       this.folders.set(relative, folderId)
     }
+    return { folderId, filename }
+  }
 
+  async syncFile(name, buffer, expected) {
+    let target
+    if (expected === undefined) {
+      target = await this.resolveUploadTarget(name, 'file')
+      if (!target) return null
+    } else {
+      const previous = this.files.get(name)
+      const tree = await this.inspectEntries()
+      const current = tree.files.get(name)
+      if (!current || current.id !== previous?.id || !(await this.readFile(name)).equals(expected)) {
+        throw new SyncError('conflict', `远端附件已变化：${name}`)
+      }
+      target = { folderId: current.folderId, filename: current.name }
+    }
+    try {
+      await this.uploadFileToFolder(target.folderId, target.filename, buffer)
+      const tree = await this.inspectEntries()
+      const file = tree.files.get(name)
+      if (!file || file.folderId !== target.folderId) throw Error('Missing uploaded attachment')
+      this.files.set(name, file)
+      const confirmed = await this.readFile(name)
+      if (!confirmed.equals(buffer)) throw Error('Uploaded attachment verification failed')
+      return confirmed
+    } catch {
+      throw new SyncError('uncertain', `远端附件上传结果未确认：${name}`)
+    }
+  }
+
+  async createDocument(name, text) {
+    const target = await this.resolveUploadTarget(name, 'doc')
+    if (!target) return null
+    const { folderId, filename } = target
     const headers = await projectRequestHeaders(this.context, this.site)
     try {
       const response = await this.context.request.post(`${this.site}/project/${this.id}/doc`, {
